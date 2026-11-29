@@ -239,6 +239,56 @@ test('a partial checksum file cannot publish and an incremental draft rewrites i
   assert.equal(added.files.SHA256SUMS, sumsFor(versioned));
 });
 
+test('a draft from another commit cannot be uploaded to or published', () => {
+  const sha = 'd'.repeat(40);
+  const other = 'e'.repeat(40);
+  const versioned = {
+    'theClockPoker-0.1.0-arm64.dmg': 'arm-bytes',
+    'theClockPoker-0.1.0-x64.dmg': 'intel-bytes',
+    'theClockPoker-0.1.0-x64.exe': 'win-bytes',
+  };
+  const twins = {
+    ...versioned,
+    'theClockPoker-mac-arm64.dmg': 'arm-bytes',
+    'theClockPoker-mac-x64.dmg': 'intel-bytes',
+    'theClockPoker-windows-x64.exe': 'win-bytes',
+  };
+  const upload = runPublish({
+    mode: 'draft',
+    publish: 'false',
+    files: {
+      'theClockPoker-0.1.0-arm64.dmg': 'arm-bytes',
+      'theClockPoker-0.1.0-x64.dmg': 'intel-bytes',
+    },
+    draftFiles: {
+      'theClockPoker-0.1.0-x64.exe': 'win-bytes',
+      'theClockPoker-windows-x64.exe': 'win-bytes',
+      SHA256SUMS: sumsFor({ 'theClockPoker-0.1.0-x64.exe': 'win-bytes' }),
+    },
+    draftSha: other,
+    version: '0.1.0',
+    sha,
+  });
+  assert.notEqual(upload.status, 0);
+  assert.match(upload.stderr, /commit/);
+  assert.equal(upload.args.includes('upload'), false);
+  assert.equal(upload.args.includes('create'), false);
+
+  const publish = runPublish({
+    mode: 'draft',
+    publish: 'true',
+    files: {},
+    draftFiles: { ...twins, SHA256SUMS: sumsFor(versioned) },
+    draftSha: other,
+    version: '0.1.0',
+    sha,
+  });
+  assert.notEqual(publish.status, 0);
+  assert.match(publish.stderr, /commit/);
+  assert.equal(publish.args.includes('--draft=false'), false);
+  assert.equal(publish.args.includes('upload'), false);
+});
+
 test('checksum lines follow the targets that ran and repeat the fixed names', () => {
   const exe = 'theClockPoker-0.1.0-x64.exe';
   const arm = 'theClockPoker-0.1.0-arm64.dmg';
