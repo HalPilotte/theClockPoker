@@ -12,7 +12,7 @@
     <header>
       <div class="logo-badge" id="logo-top-left" data-slot="top-left"></div>
       <div class="session-block">
-        <h1 class="session-name" id="session-name"></h1>
+        <h1 class="session-name" id="session-name" data-testid="display-session"></h1>
       </div>
       <div class="logo-badge" id="logo-top-right" data-slot="top-right"></div>
     </header>
@@ -21,9 +21,9 @@
         <p class="winner" id="winner" hidden>Winner</p>
         <p class="flush-badge" id="flush" hidden>Flush</p>
       </div>
-      <div class="hand" id="hand"></div>
+      <div class="hand" id="hand" data-testid="display-hand"></div>
       <p class="outside-message" id="outside" hidden></p>
-      <button class="sound-unlock" id="sound-unlock" type="button">Tap to enable sound</button>
+      <button class="sound-unlock" id="sound-unlock" data-testid="display-sound-unlock" type="button">Tap to enable sound</button>
     </section>
     <footer>
       <div class="footer-col">
@@ -32,7 +32,7 @@
       </div>
       <div class="footer-col">
         <div class="footer-label">Table</div>
-        <div class="footer-value" id="table">—</div>
+        <div class="footer-value" id="table" data-testid="display-table">—</div>
       </div>
       <div class="footer-col">
         <div class="footer-label">Payout</div>

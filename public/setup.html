@@ -10,7 +10,7 @@
 <body>
   <main class="page">
     <div class="row">
-      <h1>Setup</h1>
+      <h1 data-testid="setup-heading">Setup</h1>
       <a class="button" href="/control">Control</a>
     </div>
     <section id="pin-panel" hidden>
@@ -52,18 +52,18 @@
       <h2>Sessions</h2>
       <p class="muted">Payout amounts are placeholders. Edit them here. Sessions run every day and must stay on the same calendar day.</p>
       <form id="form">
-        <label class="field">Name <input id="name" maxlength="60" required></label>
-        <label class="field">Start <input id="start" type="time" required></label>
-        <label class="field">End <input id="end" type="time" required></label>
-        <label class="field">Interval (minutes) <input id="interval" type="number" min="1" max="240" step="1" required></label>
-        <label class="field">Payout ($) <input id="payout" type="number" min="0" step="1" required></label>
+        <label class="field">Name <input id="name" data-testid="setup-name" maxlength="60" required></label>
+        <label class="field">Start <input id="start" data-testid="setup-start" type="time" required></label>
+        <label class="field">End <input id="end" data-testid="setup-end" type="time" required></label>
+        <label class="field">Interval (minutes) <input id="interval" data-testid="setup-interval" type="number" min="1" max="240" step="1" required></label>
+        <label class="field">Payout ($) <input id="payout" data-testid="setup-payout" type="number" min="0" step="1" required></label>
         <div class="actions">
-          <button class="button gold" type="submit">Save session</button>
-          <button class="button" id="cancel" type="button">Cancel edit</button>
+          <button class="button gold" type="submit" data-testid="setup-save">Save session</button>
+          <button class="button" id="cancel" data-testid="setup-cancel" type="button">Cancel edit</button>
         </div>
       </form>
-      <p class="alert" id="error"></p>
-      <div id="list"></div>
+      <p class="alert" id="error" data-testid="setup-error"></p>
+      <div id="list" data-testid="setup-list"></div>
     </section>
   </main>
   <script type="module" src="/setup.js"></script>

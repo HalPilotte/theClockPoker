@@ -1,0 +1,8 @@
+[
+  {
+    "source": "console",
+    "pattern": "^Failed to load resource: the server responded with a status of 401 \\(Unauthorized\\)$",
+    "reason": "Chromium logs the expected wrong-PIN POST /api/login 401. The harness contract already excludes that status."
+  }
+]
+

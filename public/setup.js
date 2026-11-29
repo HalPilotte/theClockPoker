@@ -40,6 +40,7 @@ async function load() {
     card.className = 'session-card';
     const title = document.createElement('h2');
     title.textContent = session.name;
+    title.setAttribute('data-testid', 'setup-session');
     const meta = document.createElement('p');
     meta.textContent = `${session.start}–${session.end}  every ${session.intervalMin} min  $${session.payout}`;
     const row = document.createElement('div');
@@ -48,6 +49,7 @@ async function load() {
     edit.type = 'button';
     edit.className = 'button';
     edit.textContent = 'Edit';
+    edit.setAttribute('data-testid', 'setup-edit');
     edit.addEventListener('click', () => fill(session));
     const remove = document.createElement('button');
     remove.type = 'button';

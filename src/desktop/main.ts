@@ -1,13 +1,15 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, BrowserWindow, Menu, dialog, ipcMain, powerSaveBlocker, safeStorage, screen, session, type Display, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, powerSaveBlocker, protocol, safeStorage, screen, session, type Display, type IpcMainInvokeEvent } from 'electron';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { DesktopHandle } from '../server.js';
 import { bootDesktopIpc } from '../config-file.js';
 import { applyRestrictiveAcl } from './acl.js';
 import { bindDesktopUserData } from './data-dir.js';
-import { DialogService, dialogKindForAction, resolveDialogHtml, type DialogKind } from './dialogs.js';
+import { dialogAssetFile, dialogPageUrl, DIALOG_SCHEME, resolveDialogRequest } from './dialog-protocol.js';
+import { DialogService, dialogKindForAction, type DialogKind } from './dialogs.js';
+import { DOCUMENT_CSP } from './tunnel-policy.js';
 import { TvKeepAwake } from './keep-awake.js';
 import { securityMenu, ShellModel, type DisplayInfo, type WindowPlacement } from './layout.js';
 import { cloudflaredResourcePath } from './cloudflared-path.js';
@@ -17,6 +19,13 @@ import { readTunnelToken, tunnelTokenPaths } from './tunnel-config.js';
 import { tunnelStatusForWindow } from './tunnel-status.js';
 import { TvPresenter } from './tv-window.js';
 import { attachContentsGuards, attachSessionGuards, contentWebPreferences, type GuardContents, type GuardSession } from './window-policy.js';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: DIALOG_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+]);
 
 function resolveOrExit(): string {
   try {
@@ -63,6 +72,22 @@ void app.whenReady().then(async () => {
     return;
   }
   const origin = `http://127.0.0.1:${runtime.localPort}`;
+  protocol.handle(DIALOG_SCHEME, (request) => {
+    const asset = resolveDialogRequest(request.url);
+    if (!asset) return new Response('Not found', { status: 404 });
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(dialogAssetFile(asset.relativePath));
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+    const headers: Record<string, string> = {
+      'content-type': asset.contentType,
+      'x-content-type-options': 'nosniff',
+    };
+    if (asset.contentType.startsWith('text/html')) headers['content-security-policy'] = DOCUMENT_CSP;
+    return new Response(new Uint8Array(bytes), { headers });
+  });
   console.log(`local listener 127.0.0.1:${runtime.localPort}`);
   console.log(`tunnel listener 127.0.0.1:${runtime.tunnelPort}`);
   attachSessionGuards(session.defaultSession as unknown as GuardSession);
@@ -196,7 +221,9 @@ void app.whenReady().then(async () => {
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) win.show();
     });
-    void win.loadFile(resolveDialogHtml(import.meta.url, kind));
+    void win.loadURL(dialogPageUrl(kind)).catch(() => {
+      /* A dialog that does not render fails the packaged blank check. */
+    });
   };
 
   const initial = model.layout();

@@ -93,3 +93,5 @@ jobs:
             console.log("codesign verifier accepted darwin cloudflared");
           '
       - run: npm test
+  e2e:
+    uses: ./.github/workflows/e2e-packaged.yml

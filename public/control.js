@@ -57,6 +57,7 @@ function paintRanks() {
     button.type = 'button';
     button.className = 'rank-key';
     button.textContent = rank;
+    button.setAttribute('data-testid', `control-rank-${rank}`);
     button.addEventListener('click', () => {
       entry = tapRank(entry, rank);
       paintSlots();

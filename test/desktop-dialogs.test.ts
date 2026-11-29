@@ -12,7 +12,8 @@ import { securityMenu } from '../src/desktop/layout.js';
 import { audienceOk, readTunnelFields, teamDomainOk, tunnelTokenPaths } from '../src/desktop/tunnel-config.js';
 import { PLAINTEXT_TUNNEL_WARNING, tunnelStatusForWindow } from '../src/desktop/tunnel-status.js';
 import { attachContentsGuards, contentWebPreferences, type GuardContents, type Preventable } from '../src/desktop/window-policy.js';
-import { DOCUMENT_CSP } from '../src/desktop/tunnel-policy.js';
+import { DOCUMENT_CSP, DOCUMENT_META_CSP } from '../src/desktop/tunnel-policy.js';
+import { dialogPageUrl, resolveDialogRequest } from '../src/desktop/dialog-protocol.js';
 import { APP_ROUTES, createDesktopServers, type DesktopHandle, type Log } from '../src/server.js';
 
 const root = join(import.meta.dirname, '..', '..');
@@ -71,14 +72,25 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
     assert.equal(html.includes('127.0.0.1'), false);
     assert.equal(/https?:/i.test(html), false);
     assert.match(html, /http-equiv="Content-Security-Policy"/);
-    assert.equal(html.includes(DOCUMENT_CSP), true);
+    assert.equal(html.includes(DOCUMENT_META_CSP), true);
+    assert.equal(html.includes('frame-ancestors'), false);
+    assert.match(html, /dist\/public\/theme\.css/);
   }
   const css = readFileSync(join(root, 'electron/dialogs/dialog.css'), 'utf8');
   assert.match(css, /var\(--bg\)/);
   assert.match(css, /var\(--gold\)/);
   assert.match(readFileSync(join(root, 'electron/dialogs/pin.html'), 'utf8'), /theme\.css/);
   const main = readFileSync(join(root, 'src/desktop/main.ts'), 'utf8');
-  assert.match(main, /loadFile\(resolveDialogHtml/);
+  assert.match(main, /loadURL\(dialogPageUrl/);
+  assert.equal(dialogPageUrl('pin'), 'clockdialog://dialog/pin.html');
+  assert.equal(resolveDialogRequest('clockdialog://dialog/pin.html')?.relativePath, 'electron/dialogs/pin.html');
+  assert.equal(resolveDialogRequest('clockdialog://dialog/dist/public/theme.css')?.relativePath, 'dist/public/theme.css');
+  assert.equal(resolveDialogRequest('clockdialog://dialog/fonts/poppins-latin-500-normal.woff2')?.relativePath, 'dist/public/fonts/poppins-latin-500-normal.woff2');
+  assert.equal(resolveDialogRequest('clockdialog://dialog/../../etc/passwd'), null);
+  assert.equal(resolveDialogRequest('http://127.0.0.1/pin.html'), null);
+  assert.equal(resolveDialogRequest('clockdialog://dialog/public/theme.css'), null);
+  assert.match(main, /content-security-policy'\] = DOCUMENT_CSP/);
+  assert.match(DOCUMENT_CSP, /frame-ancestors 'none'/);
   assert.doesNotMatch(main, /setFullScreen\(!/);
   assert.doesNotMatch(main, /senderFrame|sender\.getURL/);
   assert.match(main, /fromWebContents\(event\.sender\)/);
