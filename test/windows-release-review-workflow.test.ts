@@ -48,7 +48,11 @@ test('windows release review workflow matches the contract', () => {
   assert.match(review, /timeout-minutes:\s*45/);
   assert.match(review, /needs:\s*fetch/);
   assert.deepEqual(permissionKeys(fetch), ['contents']);
-  assert.match(permissionBlock(fetch), /contents:\s*(?:read|write)\s*$/m);
+  assert.match(permissionBlock(fetch), /contents:\s*write\s*$/m);
+  assert.equal((fetch.match(/contents:\s*write/g) ?? []).length, 1);
+  assert.equal((yaml.match(/contents:\s*write/g) ?? []).length, 1);
+  assert.equal((review.match(/contents:\s*write/g) ?? []).length, 0);
+  assert.doesNotMatch(head, /contents:\s*write/);
   assert.deepEqual(permissionKeys(review), ['contents']);
   assert.match(permissionBlock(review), /contents:\s*read\s*$/m);
   assert.doesNotMatch(beforeSteps(fetch), /\n {4}env:/);
