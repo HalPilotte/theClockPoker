@@ -165,6 +165,80 @@ test('unversioned asset names match the landing page download links', () => {
   }
 });
 
+test('a partial checksum file cannot publish and an incremental draft rewrites it', () => {
+  const sha = 'c'.repeat(40);
+  const versioned = {
+    'theClockPoker-0.1.0-arm64.dmg': 'arm-bytes',
+    'theClockPoker-0.1.0-x64.dmg': 'intel-bytes',
+    'theClockPoker-0.1.0-x64.exe': 'win-bytes',
+  };
+  const twins = {
+    ...versioned,
+    'theClockPoker-mac-arm64.dmg': 'arm-bytes',
+    'theClockPoker-mac-x64.dmg': 'intel-bytes',
+    'theClockPoker-windows-x64.exe': 'win-bytes',
+  };
+  const stale = runPublish({
+    mode: 'draft',
+    publish: 'true',
+    files: {},
+    draftFiles: { ...twins, SHA256SUMS: sumsFor({ 'theClockPoker-0.1.0-x64.exe': 'win-bytes' }) },
+    version: '0.1.0',
+    sha,
+  });
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stderr, /SHA256SUMS/);
+  assert.equal(stale.args.includes('--draft=false'), false);
+  assert.equal(stale.args.includes('upload'), false);
+
+  const mismatched = runPublish({
+    mode: 'draft',
+    publish: 'true',
+    files: {},
+    draftFiles: {
+      ...twins,
+      'theClockPoker-windows-x64.exe': 'other-bytes',
+      SHA256SUMS: sumsFor(versioned),
+    },
+    version: '0.1.0',
+    sha,
+  });
+  assert.notEqual(mismatched.status, 0);
+  assert.equal(mismatched.args.includes('--draft=false'), false);
+
+  const published = runPublish({
+    mode: 'draft',
+    publish: 'true',
+    files: {},
+    draftFiles: { ...twins, SHA256SUMS: sumsFor(versioned) },
+    version: '0.1.0',
+    sha,
+  });
+  assert.equal(published.status, 0, published.stderr);
+  assert.ok(published.args.includes('--draft=false'));
+  assert.equal(published.args.includes('upload'), false);
+  assert.equal(published.args.includes('create'), false);
+
+  const added = runPublish({
+    mode: 'draft',
+    publish: 'false',
+    files: {
+      'theClockPoker-0.1.0-arm64.dmg': 'arm-bytes',
+      'theClockPoker-0.1.0-x64.dmg': 'intel-bytes',
+    },
+    draftFiles: {
+      'theClockPoker-0.1.0-x64.exe': 'win-bytes',
+      'theClockPoker-windows-x64.exe': 'win-bytes',
+      SHA256SUMS: sumsFor({ 'theClockPoker-0.1.0-x64.exe': 'win-bytes' }),
+    },
+    version: '0.1.0',
+    sha,
+  });
+  assert.equal(added.status, 0, added.stderr);
+  assert.ok(added.args.includes('--clobber'));
+  assert.equal(added.files.SHA256SUMS, sumsFor(versioned));
+});
+
 test('checksum lines follow the targets that ran and repeat the fixed names', () => {
   const exe = 'theClockPoker-0.1.0-x64.exe';
   const arm = 'theClockPoker-0.1.0-arm64.dmg';
@@ -300,23 +374,65 @@ function runPublish(input: {
   files: Record<string, string>;
   version: string;
   sha: string;
-  assets?: string[];
-}): { status: number | null; stderr: string; args: string[] } {
+  draftFiles?: Record<string, string>;
+  draftSha?: string;
+}): { status: number | null; stderr: string; args: string[]; files: Record<string, string> } {
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-publish-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   const log = join(dir, 'gh.log');
+  const statePath = join(dir, 'gh-state.json');
+  writeFileSync(statePath, JSON.stringify({
+    mode: input.mode,
+    sha: input.draftSha ?? input.sha,
+    files: input.draftFiles ?? {},
+  }));
   writeFileSync(join(bin, 'gh'), `#!/usr/bin/env node
-const { appendFileSync } = require('node:fs');
+const fs = require('node:fs');
+const path = require('node:path');
 const args = process.argv.slice(2);
-appendFileSync(process.env.GH_LOG, JSON.stringify(args) + '\\n');
+fs.appendFileSync(process.env.GH_LOG, JSON.stringify(args) + '\\n');
+const statePath = process.env.GH_STATE;
+function load() { return JSON.parse(fs.readFileSync(statePath, 'utf8')); }
+function save(state) { fs.writeFileSync(statePath, JSON.stringify(state)); }
+function value(flag) {
+  const index = args.indexOf(flag);
+  return index === -1 ? '' : (args[index + 1] || '');
+}
 if (args[0] === 'release' && args[1] === 'view') {
-  if (process.env.GH_MODE === 'absent') {
+  const state = load();
+  if (state.mode === 'absent') {
     console.error('release not found');
     process.exit(1);
   }
-  const assets = JSON.parse(process.env.GH_ASSETS || '[]').map((name) => ({ name }));
-  console.log(JSON.stringify({ isDraft: process.env.GH_MODE !== 'published', assets }));
+  console.log(JSON.stringify({
+    isDraft: state.mode !== 'published',
+    targetCommitish: state.sha,
+    assets: Object.keys(state.files).map((name) => ({ name })),
+  }));
+  process.exit(0);
+}
+if (args[0] === 'release' && args[1] === 'download') {
+  const state = load();
+  const dest = value('--dir');
+  fs.mkdirSync(dest, { recursive: true });
+  for (const [name, body] of Object.entries(state.files)) fs.writeFileSync(path.join(dest, name), body);
+  process.exit(0);
+}
+if (args[0] === 'release' && (args[1] === 'upload' || args[1] === 'create')) {
+  const state = load();
+  const clobber = args.includes('--clobber');
+  for (const file of args) {
+    if (!file.startsWith('/')) continue;
+    const name = path.basename(file);
+    if (args[1] === 'upload' && state.files[name] !== undefined && !clobber) {
+      console.error('asset exists');
+      process.exit(1);
+    }
+    state.files[name] = fs.readFileSync(file, 'utf8');
+  }
+  if (args[1] === 'create') state.mode = 'draft';
+  save(state);
   process.exit(0);
 }
 process.exit(0);
@@ -334,15 +450,15 @@ process.exit(0);
   lines.sort();
   const sums = join(dir, 'SHA256SUMS');
   writeFileSync(sums, checksumFile(lines));
-  const ran = spawnSync(process.execPath, [
+  const command = [
     join(root, 'scripts/publish-draft.mjs'),
     '--version', input.version,
-    '--artifacts', join(dir, 'artifacts'),
-    '--checksums', sums,
     '--repo', 'example/theClockPoker',
     '--target', input.sha,
     '--publish', input.publish,
-  ], {
+  ];
+  if (input.publish === 'false') command.push('--artifacts', join(dir, 'artifacts'), '--checksums', sums);
+  const ran = spawnSync(process.execPath, command, {
     cwd: dir,
     encoding: 'utf8',
     env: {
@@ -350,8 +466,7 @@ process.exit(0);
       PATH: `${bin}:${process.env.PATH ?? ''}`,
       GH_TOKEN: 'fake-token',
       GH_LOG: log,
-      GH_MODE: input.mode,
-      GH_ASSETS: JSON.stringify(input.assets ?? []),
+      GH_STATE: statePath,
     },
   });
   let args: string[] = [];
@@ -360,6 +475,12 @@ process.exit(0);
   } catch {
     args = [];
   }
+  let files: Record<string, string> = {};
+  try {
+    files = JSON.parse(readFileSync(statePath, 'utf8')).files ?? {};
+  } catch {
+    files = {};
+  }
   rmSync(dir, { recursive: true, force: true });
-  return { status: ran.status, stderr: ran.stderr ?? '', args };
+  return { status: ran.status, stderr: ran.stderr ?? '', args, files };
 }
