@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
-import { createServer, isIP as netIsIP } from 'node:net';
+import { isIP as netIsIP } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { describe } from 'node:test';
@@ -25,11 +25,11 @@ describe('T-206 offline', { concurrency: 1 }, () => {
     const spawned: string[] = [];
     let running: DesktopHandle | null = null;
     try {
-      const ports = await threePorts();
       const fixed = new Date(2026, 10, 27, 12, 0, 0);
       running = createDesktopServers({
         dataDir: dir,
-        ...ports,
+        localPort: 0,
+        tunnelPort: 0,
         publicHosts: ['clock.example.com'],
         now: () => fixed,
         sleep: async () => {},
@@ -37,6 +37,7 @@ describe('T-206 offline', { concurrency: 1 }, () => {
       });
       running.setPin(PIN);
       await running.listen();
+      const ports = listeningPorts(running);
       const supervisor = createCloudflaredSupervisor({
         binaryPath: join(dir, 'cloudflared'),
         dataDir: dir,
@@ -92,7 +93,6 @@ describe('T-206 offline', { concurrency: 1 }, () => {
     const binary = join(dir, 'cloudflared');
     const bytes = Buffer.from('offline-child');
     writeFileSync(binary, bytes);
-    const ports = await threePorts();
     const fake = fakeSpawn();
     const timers: Array<{ ms: number; run: () => void }> = [];
     let running: DesktopHandle | null = null;
@@ -100,12 +100,14 @@ describe('T-206 offline', { concurrency: 1 }, () => {
     try {
       running = createDesktopServers({
         dataDir: dir,
-        ...ports,
+        localPort: 0,
+        tunnelPort: 0,
         publicHosts: ['clock.example.com'],
         sleep: async () => {},
         log: { info() {}, warn() {}, error() {} },
       });
       await running.listen();
+      const ports = listeningPorts(running);
       const supervisor = createCloudflaredSupervisor({
         binaryPath: binary,
         dataDir: dir,
@@ -270,16 +272,11 @@ function call(
   });
 }
 
-async function threePorts(): Promise<{ localPort: number; tunnelPort: number; lanPort: number }> {
-  const take = () =>
-    new Promise<number>((resolvePort, reject) => {
-      const server = createServer();
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address();
-        const port = address && typeof address === 'object' ? address.port : 0;
-        server.close(() => resolvePort(port));
-      });
-      server.on('error', reject);
-    });
-  return { localPort: await take(), tunnelPort: await take(), lanPort: await take() };
+function listeningPorts(handle: DesktopHandle): { localPort: number; tunnelPort: number } {
+  const local = handle.local.server.address();
+  const tunnel = handle.tunnel.server.address();
+  if (!local || typeof local !== 'object' || !tunnel || typeof tunnel !== 'object' || local.port === 0 || tunnel.port === 0) {
+    throw new Error('listeners did not bind an ephemeral port');
+  }
+  return { localPort: local.port, tunnelPort: tunnel.port };
 }

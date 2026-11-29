@@ -31,7 +31,7 @@ import {
   type SpawnCloudflared,
 } from '../src/desktop/cloudflared-supervisor.js';
 import { OFFLINE_BADGE, offlineBadge } from '../src/desktop/tunnel-status.js';
-import { createDesktopServers } from '../src/server.js';
+import { createDesktopServers, type DesktopHandle } from '../src/server.js';
 
 const TOKEN = 'tunnel-token-value-not-a-secret';
 const root = join(import.meta.dirname, '..', '..');
@@ -243,16 +243,17 @@ test('quit sends SIGTERM then SIGKILL and does not stop Fastify', async () => {
   writeFileSync(binary, bytes);
   const fake = fakeSpawn();
   const timers: Array<{ ms: number; run: () => void }> = [];
-  const ports = await threePorts();
   const desktop = createDesktopServers({
     dataDir: dir,
-    ...ports,
+    localPort: 0,
+    tunnelPort: 0,
     publicHosts: ['clock.example.com'],
     sleep: async () => {},
     log: { info() {}, warn() {}, error() {} },
   });
   try {
     await desktop.listen();
+    const ports = listeningPorts(desktop);
     const local = await get(ports.localPort, `127.0.0.1:${ports.localPort}`, '/display');
     assert.equal(local.status, 200);
     const running = supervisor(dir, binary, {
@@ -296,16 +297,17 @@ test('no token does not spawn, macOS codesign and a missing job object refuse sp
   const bytes = Buffer.from('gate-fixture');
   writeFileSync(binary, bytes);
   const fake = fakeSpawn();
-  const ports = await threePorts();
   const desktop = createDesktopServers({
     dataDir: dir,
-    ...ports,
+    localPort: 0,
+    tunnelPort: 0,
     publicHosts: ['clock.example.com'],
     sleep: async () => {},
     log: { info() {}, warn() {}, error() {} },
   });
   try {
     await desktop.listen();
+    const ports = listeningPorts(desktop);
     const page = await get(ports.localPort, `127.0.0.1:${ports.localPort}`, '/display');
     assert.equal(page.status, 200);
     const idle = supervisor(dir, binary, {
@@ -764,18 +766,11 @@ function get(port: number, host: string, path: string): Promise<{ status: number
   });
 }
 
-function threePorts(): Promise<{ localPort: number; tunnelPort: number; lanPort: number }> {
-  return import('node:net').then(async ({ createServer }) => {
-    const take = () =>
-      new Promise<number>((resolve, reject) => {
-        const server = createServer();
-        server.listen(0, '127.0.0.1', () => {
-          const address = server.address();
-          const port = address && typeof address === 'object' ? address.port : 0;
-          server.close(() => resolve(port));
-        });
-        server.on('error', reject);
-      });
-    return { localPort: await take(), tunnelPort: await take(), lanPort: await take() };
-  });
+function listeningPorts(handle: DesktopHandle): { localPort: number; tunnelPort: number } {
+  const local = handle.local.server.address();
+  const tunnel = handle.tunnel.server.address();
+  if (!local || typeof local !== 'object' || !tunnel || typeof tunnel !== 'object' || local.port === 0 || tunnel.port === 0) {
+    throw new Error('listeners did not bind an ephemeral port');
+  }
+  return { localPort: local.port, tunnelPort: tunnel.port };
 }

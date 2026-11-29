@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
-import { connect, createServer } from 'node:net';
+import { connect } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,11 +9,11 @@ import { createDesktopServers, type DesktopHandle } from '../src/server.js';
 
 test('close resolves while an SSE client is still reading', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-sse-'));
-  const ports = await threePorts();
   let running: DesktopHandle | null = null;
   try {
-    running = createDesktopServers({ dataDir: dir, ...ports, sleep: async () => {} });
+    running = createDesktopServers({ dataDir: dir, localPort: 0, tunnelPort: 0, sleep: async () => {} });
     await running.listen();
+    const ports = listeningPorts(running);
     const client = await openSse(ports.localPort);
     assert.match(client.body, /data: /);
     const started = Date.now();
@@ -81,16 +81,11 @@ function refused(port: number): Promise<void> {
   });
 }
 
-async function threePorts(): Promise<{ localPort: number; tunnelPort: number; lanPort: number }> {
-  const take = () =>
-    new Promise<number>((resolve, reject) => {
-      const server = createServer();
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address();
-        const port = address && typeof address === 'object' ? address.port : 0;
-        server.close(() => resolve(port));
-      });
-      server.on('error', reject);
-    });
-  return { localPort: await take(), tunnelPort: await take(), lanPort: await take() };
+function listeningPorts(handle: DesktopHandle): { localPort: number; tunnelPort: number } {
+  const local = handle.local.server.address();
+  const tunnel = handle.tunnel.server.address();
+  if (!local || typeof local !== 'object' || !tunnel || typeof tunnel !== 'object' || local.port === 0 || tunnel.port === 0) {
+    throw new Error('listeners did not bind an ephemeral port');
+  }
+  return { localPort: local.port, tunnelPort: tunnel.port };
 }

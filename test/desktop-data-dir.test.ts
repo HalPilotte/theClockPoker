@@ -585,18 +585,27 @@ async function refuseBothStarts(dir: string, configPath: string, secret: string)
 
 async function reservePorts(): Promise<{ local: number; tunnel: number; lan: number }> {
   const { createServer } = await import('node:net');
-  const take = () =>
-    new Promise<number>((resolve, reject) => {
+  const servers: import('node:net').Server[] = [];
+  const open = () =>
+    new Promise<void>((resolve, reject) => {
       const server = createServer();
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address();
-        const port = address && typeof address === 'object' ? address.port : 0;
-        server.close(() => resolve(port));
-      });
+      servers.push(server);
       server.on('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
     });
-  const local = await take();
-  const tunnel = await take();
-  const lan = await take();
-  return { local, tunnel, lan };
+  try {
+    await open();
+    await open();
+    await open();
+    const ports = servers.map((server) => {
+      const address = server.address();
+      return address && typeof address === 'object' ? address.port : 0;
+    });
+    if (ports.some((port) => port === 0) || new Set(ports).size !== ports.length) {
+      throw new Error('listeners did not bind three distinct ephemeral ports');
+    }
+    return { local: ports[0] ?? 0, tunnel: ports[1] ?? 0, lan: ports[2] ?? 0 };
+  } finally {
+    await Promise.all(servers.map((server) => new Promise<void>((done) => server.close(() => done()))));
+  }
 }
