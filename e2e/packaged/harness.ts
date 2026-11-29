@@ -623,7 +623,7 @@ export class AppSession {
 
   async close(): Promise<void> {
     if (this.child.exitCode === null && !this.child.signalCode) await this.quit();
-    rmSync(this.dataDir, { recursive: true, force: true });
+    rmSync(this.dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 
   async collectCsp(): Promise<void> {
