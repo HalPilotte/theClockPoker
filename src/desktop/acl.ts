@@ -39,7 +39,8 @@ export function applyRestrictiveAcl(
     const inheritance = exec('icacls', [file, '/inheritance:r']);
     grant = exec('icacls', [file, '/grant:r', `${user}:(F)`, 'BUILTIN\\Administrators:(F)']);
     if (inheritance.status !== 0 || grant.status !== 0) {
-      const detail = `${grant.stderr ?? ''} ${grant.stdout ?? ''}`.trim();
+      const detail = `${inheritance.stderr ?? ''} ${grant.stderr ?? ''} ${grant.stdout ?? ''}`.trim();
+      console.error(detail ? `ACL grant failed: ${detail}` : 'ACL grant failed');
       throw new Error(detail ? `ACL grant failed: ${detail}` : 'ACL grant failed');
     }
   }

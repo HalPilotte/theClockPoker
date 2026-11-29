@@ -20,12 +20,20 @@ export function atomicWriteFile(target: string, data: string | Buffer, hooks?: A
   const dir = dirname(target);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = join(dir, `.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`);
-  const fd = fs.openSync(tmp, 'wx', 0o600);
+  let fd = fs.openSync(tmp, 'wx', 0o600);
   let opened = true;
   let renamed = false;
   try {
     const mode = fs.fstatSync(fd).mode & 0o777;
-    hooks?.onTemp?.(tmp, mode);
+    if (process.platform === 'win32') {
+      fs.closeSync(fd);
+      opened = false;
+      hooks?.onTemp?.(tmp, mode);
+      fd = fs.openSync(tmp, 'r+');
+      opened = true;
+    } else {
+      hooks?.onTemp?.(tmp, mode);
+    }
     // Windows does not honor the POSIX mode. The ACL applied in onTemp is the control there.
     if (process.platform !== 'win32' && mode !== FILE_MODE) {
       throw new Error(`temp file mode is 0${mode.toString(8)}`);

@@ -350,11 +350,43 @@ async function clickMenu(pid: number, menu: string, item: string): Promise<void>
     const script = `
       $ErrorActionPreference = 'Stop'
       Add-Type -AssemblyName UIAutomationClient
+      Add-Type -AssemblyName System.Windows.Forms
+      Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class WinMenu {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);
+  public static void Focus(IntPtr hwnd) {
+    uint target = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
+    uint current = GetCurrentThreadId();
+    AttachThreadInput(current, target, true);
+    ShowWindow(hwnd, 9);
+    SetForegroundWindow(hwnd);
+    AttachThreadInput(current, target, false);
+  }
+  public static void Click(int x, int y) {
+    System.Windows.Forms.Cursor.Position = new System.Drawing.Point(x, y);
+    mouse_event(0x0002, 0, 0, 0, 0);
+    mouse_event(0x0004, 0, 0, 0, 0);
+  }
+}
+'@
+      function Click-Element($el) {
+        $rect = $el.Current.BoundingRectangle
+        if ($rect.Width -lt 1 -or $rect.Height -lt 1) { throw 'accessibility: menu item was not found' }
+        [WinMenu]::Click([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+      }
       $root = [System.Windows.Automation.AutomationElement]::RootElement
       $pidCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, ${pid})
       $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $pidCond)
       if (-not $win) { throw 'accessibility: window was not found' }
-      $win.SetFocus()
+      try { [WinMenu]::Focus([IntPtr]$win.Current.NativeWindowHandle) } catch {}
       $menuCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, ${JSON.stringify(menu)})
       $menuItem = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $menuCond)
       if (-not $menuItem) { throw 'accessibility: menu was not found' }
@@ -365,18 +397,7 @@ async function clickMenu(pid: number, menu: string, item: string): Promise<void>
         $opened = $true
       } catch {}
       if (-not $opened) {
-        try {
-          $legacy = $menuItem.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern)
-          $legacy.DoDefaultAction()
-          $opened = $true
-        } catch {}
-      }
-      if (-not $opened) {
-        try {
-          $bar = $menuItem.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-          $bar.Invoke()
-          $opened = $true
-        } catch {}
+        try { Click-Element $menuItem; $opened = $true } catch {}
       }
       if (-not $opened) { throw 'accessibility: menu expand was denied' }
       Start-Sleep -Milliseconds 300
@@ -388,8 +409,12 @@ async function clickMenu(pid: number, menu: string, item: string): Promise<void>
         if (-not $entry) { Start-Sleep -Milliseconds 100 }
       }
       if (-not $entry) { throw 'accessibility: menu item was not found' }
-      $invoke = $entry.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-      $invoke.Invoke()
+      try {
+        $invoke = $entry.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $invoke.Invoke()
+      } catch {
+        Click-Element $entry
+      }
     `;
     execFileSync('powershell', ['-NoProfile', '-Command', script], { stdio: 'pipe' });
     return;

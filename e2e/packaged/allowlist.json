@@ -48,6 +48,11 @@
     "source": "requestfailed",
     "pattern": "^GET clockdialog://app/pin%2ehtml (404|net::ERR_ABORTED)$",
     "reason": "The boundary spec requests pin%2ehtml. The canonical pathname still contains % and is not served."
+  },
+  {
+    "source": "requestfailed",
+    "pattern": "^GET http://127\\.0\\.0\\.1:[0-9]+/(theme\\.css|app\\.css|control\\.js|live\\.js|hand-entry\\.js|fonts/poppins-latin-(300|500|700)-normal\\.woff2?) net::ERR_ABORTED$",
+    "reason": "Windows cancels an in-flight loopback asset when a dialog navigation or the test teardown closes the page. A 404 for these files is not this pattern."
   }
 ]
 
