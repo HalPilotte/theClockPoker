@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -70,8 +70,12 @@ if (view.status !== 0) {
 
 if (publish === 'true') {
   if (existing === null) fail(`refusing to publish; no draft for v${version}`);
-  const missing = requiredToPublish.filter((name) => !existing.has(name));
-  if (missing.length > 0) fail(`refusing to publish; missing fixed names: ${missing.join(', ')}`);
+  const downloaded = downloadRelease(tag, repo);
+  try {
+    verifyDownloaded(downloaded, version);
+  } finally {
+    rmSync(downloaded, { recursive: true, force: true });
+  }
   const edited = gh(['release', 'edit', tag, '--repo', repo, '--draft=false']);
   if (edited.status !== 0) fail((edited.stderr || edited.stdout || 'gh release edit failed').trim());
   process.exit(0);
@@ -107,7 +111,7 @@ try {
     const uploaded = gh(['release', 'upload', tag, '--repo', repo, '--clobber=false', ...uploads]);
     if (uploaded.status !== 0) fail((uploaded.stderr || uploaded.stdout || 'gh release upload failed').trim());
   }
-
+  if (existing) replaceDraftChecksums(tag, repo);
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }
@@ -128,6 +132,78 @@ function required(map, key) {
   const value = map[key];
   if (typeof value !== 'string' || value.length === 0) fail(`missing --${key}`);
   return value;
+}
+
+function pairsFor(releaseVersion) {
+  return [
+    [`theClockPoker-${releaseVersion}-arm64.dmg`, 'theClockPoker-mac-arm64.dmg'],
+    [`theClockPoker-${releaseVersion}-x64.dmg`, 'theClockPoker-mac-x64.dmg'],
+    [`theClockPoker-${releaseVersion}-x64.exe`, 'theClockPoker-windows-x64.exe'],
+  ];
+}
+
+function verifyDownloaded(dir, releaseVersion) {
+  let text = '';
+  try {
+    text = readFileSync(join(dir, 'SHA256SUMS'), 'utf8');
+  } catch {
+    fail('SHA256SUMS is missing from the draft');
+  }
+  const recorded = parseSums(text);
+  const expected = new Map();
+  for (const [versioned, fixed] of pairsFor(releaseVersion)) {
+    let versionedBytes;
+    let fixedBytes;
+    try {
+      versionedBytes = readFileSync(join(dir, versioned));
+      fixedBytes = readFileSync(join(dir, fixed));
+    } catch {
+      fail(`SHA256SUMS is missing ${versioned}`);
+    }
+    const versionedDigest = sha256(versionedBytes);
+    const fixedDigest = sha256(fixedBytes);
+    if (versionedDigest !== fixedDigest || recorded.get(versioned) !== versionedDigest || recorded.get(fixed) !== fixedDigest) {
+      fail(`SHA256SUMS does not match ${versioned}`);
+    }
+    expected.set(versioned, versionedDigest);
+    expected.set(fixed, fixedDigest);
+  }
+  if (recorded.size !== expected.size) fail('SHA256SUMS does not list every release name');
+  for (const [name, digest] of recorded) {
+    if (expected.get(name) !== digest) fail(`SHA256SUMS does not match ${name}`);
+  }
+}
+
+function replaceDraftChecksums(releaseTag, releaseRepo) {
+  const dir = downloadRelease(releaseTag, releaseRepo);
+  try {
+    const lines = [];
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith('.dmg') && !name.endsWith('.exe')) continue;
+      lines.push(`${sha256(readFileSync(join(dir, name)))}  ${name}`);
+    }
+    lines.sort();
+    const dest = join(dir, 'SHA256SUMS');
+    writeFileSync(dest, `${lines.join('\n')}\n`);
+    const uploaded = gh(['release', 'upload', releaseTag, '--repo', releaseRepo, '--clobber', dest]);
+    if (uploaded.status !== 0) fail((uploaded.stderr || uploaded.stdout || 'gh release upload failed').trim());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function downloadRelease(releaseTag, releaseRepo) {
+  const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-draft-'));
+  const result = gh(['release', 'download', releaseTag, '--repo', releaseRepo, '--dir', dir]);
+  if (result.status !== 0) {
+    rmSync(dir, { recursive: true, force: true });
+    fail((result.stderr || result.stdout || 'gh release download failed').trim());
+  }
+  return dir;
+}
+
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 function kindOf(name) {
