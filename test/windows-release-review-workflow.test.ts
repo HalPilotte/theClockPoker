@@ -133,6 +133,18 @@ test('windows release review workflow matches the contract', () => {
   assert.match(resolved, /hive: \$hive/);
   assert.match(resolved, /key: \$\(\$entry\.Name\)/);
   assert.match(resolved, /install dir: \$installDir/);
+  const installDirAssignments = [...resolved.matchAll(/\$installDir\s*=\s*([^\r\n]+)/g)].map((match) => (match[1] ?? '').trim());
+  assert.deepEqual(installDirAssignments, ['Split-Path -Parent $uninstaller']);
+  const patternAt = resolved.indexOf("$raw -notmatch '^(?i)\"");
+  const matchAt = resolved.indexOf('$uninstaller = $Matches[1]');
+  const splitAt = resolved.indexOf('$installDir = Split-Path -Parent $uninstaller');
+  assert.ok(patternAt >= 0 && matchAt > patternAt && splitAt > matchAt);
+  const crossAt = resolved.indexOf('$crossPath = "${hive}:\\Software\\$($entry.Name)"');
+  const crossReadAt = resolved.indexOf("Get-ItemProperty -LiteralPath $crossPath");
+  assert.ok(crossAt >= 0 && crossReadAt > crossAt);
+  const locationReads = [...resolved.matchAll(/(\$\w+)\.InstallLocation/g)].map((match) => match[1]);
+  assert.deepEqual(locationReads, ['$crossProps']);
+  assert.doesNotMatch(resolved, /\$props\.InstallLocation|\$entry\.InstallLocation|\$item\.InstallLocation/);
   assert.doesNotMatch(yaml, /Programs\\theClockPoker/);
   assert.doesNotMatch(yaml, /%LOCALAPPDATA%/);
   assert.doesNotMatch(yaml, /Program Files/);
