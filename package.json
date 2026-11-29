@@ -21,7 +21,8 @@
     "pack:dir": "node scripts/pack-dir.mjs",
     "smoke:packaged": "node scripts/packaged-smoke.mjs",
     "release:check": "node scripts/release-preflight.mjs",
-    "export:icon": "node scripts/export-app-icon.mjs"
+    "export:icon": "node scripts/export-app-icon.mjs",
+    "test:e2e:packaged": "playwright test -c e2e/packaged/playwright.config.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
@@ -33,12 +34,14 @@
     "@electron/fuses": "1.8.0",
     "@electron/notarize": "2.5.0",
     "@electron/rebuild": "^4.2.1",
+    "@playwright/test": "^1.65.1",
     "@resvg/resvg-js": "2.6.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.10",
     "@types/qrcode": "^1.5.6",
     "electron": "^45.5.0",
     "electron-builder": "26.18.1",
+    "pngjs": "^7.0.0",
     "typescript": "^7.0.2"
   },
   "overrides": {

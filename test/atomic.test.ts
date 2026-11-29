@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { atomicWriteFile } from '../src/atomic.js';
+import { atomicWriteFile, syncParentDirectory } from '../src/atomic.js';
 import { savePin } from '../src/pin.js';
 
 test('temp config file and final config.json are mode 0600', () => {
@@ -25,6 +25,39 @@ test('temp config file and final config.json are mode 0600', () => {
     savePin(target, '135790');
     assert.equal(statSync(target).mode & 0o777, 0o600);
     assert.equal(readFileSync(target, 'utf8').includes('135790'), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('win32 skips the directory fsync and the save still lands', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-win-fsync-'));
+  const target = join(dir, 'config.json');
+  const calls: string[] = [];
+  const eperm = Object.assign(new Error('operation not permitted, fsync'), { code: 'EPERM' });
+  const io = {
+    openSync() {
+      calls.push('open');
+      return 4;
+    },
+    fsyncSync() {
+      calls.push('fsync');
+      throw eperm;
+    },
+    closeSync() {
+      calls.push('close');
+    },
+  };
+  try {
+    syncParentDirectory(dir, 'win32', io);
+    assert.deepEqual(calls, []);
+    atomicWriteFile(target, '{"ok":true}\n', undefined, 'win32');
+    assert.equal(readFileSync(target, 'utf8'), '{"ok":true}\n');
+    assert.throws(
+      () => syncParentDirectory(dir, 'linux', io),
+      (error: NodeJS.ErrnoException) => error.code === 'EPERM',
+    );
+    assert.deepEqual(calls, ['open', 'fsync', 'close']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

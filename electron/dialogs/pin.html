@@ -4,22 +4,22 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; manifest-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'">
   <title>Set / Change Staff PIN</title>
-  <link rel="stylesheet" href="../../public/theme.css">
+  <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="dialog.css">
 </head>
 <body>
-  <h1>Set / Change Staff PIN</h1>
+  <h1 data-testid="pin-heading">Set / Change Staff PIN</h1>
   <p class="hint">Enter 4 to 12 digits, twice. They must match. There is no default PIN. A PIN of all one digit, or one that contains a straight run such as 1234 or 9876, is refused.</p>
   <form id="pin-form">
     <label>New PIN
-      <input id="entry" type="password" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12">
+      <input id="entry" data-testid="pin-entry" type="password" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12">
     </label>
     <label>Confirm PIN
-      <input id="confirm" type="password" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12">
+      <input id="confirm" data-testid="pin-confirm" type="password" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12">
     </label>
-    <button type="submit">Save PIN</button>
+    <button type="submit" data-testid="pin-save">Save PIN</button>
   </form>
-  <p class="note" id="note"></p>
+  <p class="note" id="note" data-testid="pin-note"></p>
   <script src="pin.js"></script>
 </body>
 </html>

@@ -1,13 +1,15 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, BrowserWindow, Menu, dialog, ipcMain, powerSaveBlocker, safeStorage, screen, session, type Display, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, powerSaveBlocker, protocol, safeStorage, screen, session, type Display, type IpcMainInvokeEvent } from 'electron';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { DesktopHandle } from '../server.js';
 import { bootDesktopIpc } from '../config-file.js';
 import { applyRestrictiveAcl } from './acl.js';
 import { bindDesktopUserData } from './data-dir.js';
-import { DialogService, dialogKindForAction, resolveDialogHtml, type DialogKind } from './dialogs.js';
+import { classifyDialogRequest, dialogAssetPath, dialogPageUrl, DIALOG_PARTITION, DIALOG_SCHEME } from './dialog-protocol.js';
+import { DialogService, dialogKindForAction, type DialogKind } from './dialogs.js';
+import { DOCUMENT_CSP } from './tunnel-policy.js';
 import { TvKeepAwake } from './keep-awake.js';
 import { securityMenu, ShellModel, type DisplayInfo, type WindowPlacement } from './layout.js';
 import { cloudflaredResourcePath } from './cloudflared-path.js';
@@ -16,7 +18,19 @@ import { startDesktop } from './runtime.js';
 import { readTunnelToken, tunnelTokenPaths } from './tunnel-config.js';
 import { tunnelStatusForWindow } from './tunnel-status.js';
 import { TvPresenter } from './tv-window.js';
+import { readPin } from '../pin.js';
+import { decidePinDialogOpen } from './pin-dialog-open.js';
 import { attachContentsGuards, attachSessionGuards, contentWebPreferences, type GuardContents, type GuardSession } from './window-policy.js';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: DIALOG_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+    },
+  },
+]);
 
 function resolveOrExit(): string {
   try {
@@ -63,6 +77,29 @@ void app.whenReady().then(async () => {
     return;
   }
   const origin = `http://127.0.0.1:${runtime.localPort}`;
+  const dialogSession = session.fromPartition(DIALOG_PARTITION);
+  attachSessionGuards(dialogSession as unknown as GuardSession);
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.session !== dialogSession) return;
+    contents.on('will-attach-webview', (event) => {
+      event.preventDefault();
+    });
+  });
+  dialogSession.protocol.handle(DIALOG_SCHEME, (request) => {
+    const decision = classifyDialogRequest(request.method, request.url);
+    const headers = {
+      'content-type': decision.ok ? decision.contentType : 'text/plain; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': DOCUMENT_CSP,
+    };
+    if (!decision.ok) return new Response(null, { status: 404, headers });
+    try {
+      const bytes = readFileSync(dialogAssetPath(app.getAppPath(), decision.relativePath));
+      return new Response(new Uint8Array(bytes), { status: 200, headers });
+    } catch {
+      return new Response(null, { status: 404, headers });
+    }
+  });
   console.log(`local listener 127.0.0.1:${runtime.localPort}`);
   console.log(`tunnel listener 127.0.0.1:${runtime.tunnelPort}`);
   attachSessionGuards(session.defaultSession as unknown as GuardSession);
@@ -183,7 +220,10 @@ void app.whenReady().then(async () => {
       fullscreenable: false,
       resizable: false,
       title: spec.title,
-      webPreferences: contentWebPreferences(preloadPath(spec.preload), app.isPackaged),
+      webPreferences: {
+        ...contentWebPreferences(preloadPath(spec.preload), app.isPackaged),
+        session: dialogSession,
+      },
     });
     dialogs.open(kind, win.id);
     openDialogs.set(kind, win);
@@ -192,12 +232,32 @@ void app.whenReady().then(async () => {
       if (openDialogs.get(kind) === win) openDialogs.delete(kind);
     });
     attachSessionGuards(win.webContents.session as unknown as GuardSession);
-    attachContentsGuards(win.webContents as unknown as GuardContents, '');
+    attachContentsGuards(win.webContents as unknown as GuardContents, dialogPageUrl(kind));
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) win.show();
     });
-    void win.loadFile(resolveDialogHtml(import.meta.url, kind));
+    void win.loadURL(dialogPageUrl(kind)).catch(() => {
+      /* A dialog that does not render fails the packaged blank check. */
+    });
   };
+
+  ipcMain.handle('pin-dialog:open', (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const controllerId = controller && !controller.isDestroyed() ? controller.id : null;
+    const existing = openDialogs.get('pin');
+    const decision = decidePinDialogOpen({
+      senderId: owner?.id ?? null,
+      controllerId,
+      pinIsSet: readPin(join(dataDir, 'config.json')) !== null,
+      pinDialogOpen: Boolean(existing && !existing.isDestroyed()),
+    });
+    if (decision.action === 'ignore') return;
+    if (decision.action === 'focus' && existing && !existing.isDestroyed()) {
+      existing.focus();
+      return;
+    }
+    openDialog('pin');
+  });
 
   const initial = model.layout();
   controller = createWindow(initial.controller, `${origin}/control`, preloadPath('preload-control.cjs'));

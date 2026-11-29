@@ -10,6 +10,7 @@ dist/
 *.sqlite-wal
 *.sqlite-shm
 out/
+e2e/packaged/artifacts/
 build/*
 !build/icon-source.svg
 !build/icon.png

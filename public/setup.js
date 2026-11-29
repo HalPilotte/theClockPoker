@@ -7,8 +7,12 @@ const error = document.querySelector('#error');
 const list = document.querySelector('#list');
 let editing = '';
 
+const openPin = document.querySelector('#open-pin');
+
 function showError(message) {
-  error.textContent = message || '';
+  const needsPin = message === 'PIN not set';
+  error.textContent = needsPin ? 'A staff PIN must be set.' : (message || '');
+  openPin.hidden = !needsPin;
 }
 
 function payload() {
@@ -40,6 +44,7 @@ async function load() {
     card.className = 'session-card';
     const title = document.createElement('h2');
     title.textContent = session.name;
+    title.setAttribute('data-testid', 'setup-session');
     const meta = document.createElement('p');
     meta.textContent = `${session.start}–${session.end}  every ${session.intervalMin} min  $${session.payout}`;
     const row = document.createElement('div');
@@ -48,6 +53,7 @@ async function load() {
     edit.type = 'button';
     edit.className = 'button';
     edit.textContent = 'Edit';
+    edit.setAttribute('data-testid', 'setup-edit');
     edit.addEventListener('click', () => fill(session));
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -84,6 +90,12 @@ form.addEventListener('submit', async (event) => {
 document.querySelector('#cancel').addEventListener('click', () => {
   fill(null);
   showError('');
+});
+
+openPin.addEventListener('click', () => {
+  const host = window.theclockpoker;
+  if (!host || typeof host.openPinDialog !== 'function') return;
+  void host.openPinDialog();
 });
 
 document.querySelector('#sound').addEventListener('change', async (event) => {

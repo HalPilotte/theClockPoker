@@ -758,7 +758,7 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     }
     assert.doesNotMatch(tv, /contextBridge|ipcRenderer|exposeInMainWorld/);
     const main = readFileSync(join(root, 'src/desktop/main.ts'), 'utf8');
-    assert.match(main, /loadFile\(resolveDialogHtml/);
+    assert.match(main, /loadURL\(dialogPageUrl/);
     assert.doesNotMatch(main, /openDevTools/);
     for (const kind of ['pin', 'reset', 'tunnel']) {
       const html = readFileSync(join(root, 'electron/dialogs', `${kind}.html`), 'utf8');
