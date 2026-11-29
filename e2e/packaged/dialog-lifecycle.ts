@@ -140,26 +140,42 @@ function postLogin(port: number, pin: string, localAddress?: string): Promise<Lo
   });
 }
 
+export type ArmResult = { held: true } | { held: false; unavailable: true };
+
+function errorCode(error: unknown): string {
+  if (!error || typeof error !== 'object' || !('code' in error)) return '';
+  return String((error as { code: unknown }).code);
+}
+
 /**
  * One hundred distinct loopback addresses each take a first failure (500ms) in parallel,
- * which is enough to reach the shared 100-failure hard stop. Returns false when this
- * host cannot bind those addresses.
+ * which is enough to reach the shared 100-failure hard stop.
+ * Bind errors are not counted as HTTP statuses. On CI any bind error fails the arming.
+ * Off CI, EADDRNOTAVAIL is the only case that returns held: false.
  */
-export async function armWriteLock(port: number): Promise<boolean> {
-  const attempts: Promise<number>[] = [];
-  for (let host = 2; host <= 121; host += 1) {
-    attempts.push(
-      postLogin(port, '0000', `127.0.0.${host}`).then(
-        (result) => result.status,
-        () => 0,
-      ),
-    );
+export async function armWriteLock(port: number): Promise<ArmResult> {
+  const settled = await Promise.allSettled(
+    Array.from({ length: 120 }, (_, index) => postLogin(port, '0000', `127.0.0.${index + 2}`)),
+  );
+  const rejected = settled.filter((item): item is PromiseRejectedResult => item.status === 'rejected');
+  if (rejected.length > 0) {
+    const onlyUnavailable = rejected.every((item) => errorCode(item.reason) === 'EADDRNOTAVAIL');
+    if (process.env.CI === 'true' || !onlyUnavailable) {
+      const reason = rejected[0]?.reason;
+      throw reason instanceof Error ? reason : new Error('write lock bind failed');
+    }
+    return { held: false, unavailable: true };
   }
-  const statuses = await Promise.all(attempts);
-  const counted = statuses.filter((status) => status === 401 || status === 423 || status === 503).length;
-  if (counted < 100) return false;
+  const counted = settled.filter(
+    (item) => item.status === 'fulfilled' && (item.value.status === 401 || item.value.status === 423 || item.value.status === 503),
+  ).length;
+  console.log(`write lock arming counted ${counted} attempts`);
   const probe = await postLogin(port, PIN);
-  return probe.status === 503 && probe.error === 'writes_locked';
+  console.log(`write lock probe ${probe.status} ${probe.error}`);
+  if (counted < 100 || probe.status !== 503 || probe.error !== 'writes_locked') {
+    throw new Error(`write lock was not armed (counted ${counted}, probe ${probe.status} ${probe.error})`);
+  }
+  return { held: true };
 }
 
 export async function writeLockHeld(port: number): Promise<boolean> {

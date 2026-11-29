@@ -102,3 +102,16 @@ button:focus { outline: 2px solid var(--gold-light); outline-offset: 2px; }
   border: 1px solid var(--gold);
   border-radius: 8px;
 }
+
+/* The Windows runner clamps a tall window to about 680px of content. */
+body.tunnel { padding: 12px 16px 12px; }
+body.tunnel h1 { margin-bottom: 4px; }
+body.tunnel .hint { margin-bottom: 2px; }
+body.tunnel label { margin-top: 6px; }
+body.tunnel input[type="password"],
+body.tunnel input[type="text"] { margin-top: 2px; padding: 6px 10px; }
+body.tunnel .check { margin-top: 8px; }
+body.tunnel button { margin-top: 6px; padding: 6px 12px; }
+body.tunnel .note,
+body.tunnel .warn { margin-top: 6px; }
+body.tunnel .warn:not(:empty) { padding: 8px 10px; }

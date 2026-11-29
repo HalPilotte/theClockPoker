@@ -115,6 +115,11 @@ jobs:
       - name: Install Playwright Chromium
         if: steps.scope.outputs.docs_only != 'true'
         run: npx playwright install chromium
+      - name: Alias loopback addresses for the staff PIN lock
+        if: runner.os == 'macOS' && steps.scope.outputs.docs_only != 'true'
+        run: |
+          set -euo pipefail
+          for i in $(seq 2 121); do sudo ifconfig lo0 alias 127.0.0.$i up; done
       - name: Packaged click-through
         if: steps.scope.outputs.docs_only != 'true'
         run: npm run test:e2e:packaged
