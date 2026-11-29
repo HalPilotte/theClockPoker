@@ -15,6 +15,7 @@ import { PRODUCT_NAME } from '../dist/src/packaging/builder-config.js';
 import { firstRunSmokeProblems } from '../dist/src/packaging/first-run-smoke.js';
 import { fusesMatchAdr } from '../dist/src/packaging/fuses.js';
 import { loopbackListeners, parseProcNet, wildcardListeners } from '../dist/src/packaging/listeners.js';
+import { packagedStopFailure, windowsStopCommand } from '../dist/src/packaging/packaged-stop.js';
 
 const root = join(import.meta.dirname, '..');
 const outDir = join(root, 'out');
@@ -78,7 +79,8 @@ try {
   });
   if (smokeProblems.length > 0) throw new Error(smokeProblems.join('; '));
   const status = await stop(child);
-  if (status !== 0 && status !== null) throw new Error(`packaged app exited ${status}`);
+  const failure = packagedStopFailure(status);
+  if (failure) throw new Error(failure);
   console.log(`packaged smoke ok ${localPort} ${tunnelPort}`);
 } catch (error) {
   console.error(output.slice(-4000));
@@ -355,7 +357,9 @@ function stop(proc) {
 function kill(proc, force) {
   try {
     if (process.platform === 'win32') {
-      spawn('taskkill', ['/pid', String(proc.pid), '/t', ...(force ? ['/f'] : [])], { stdio: 'ignore' });
+      const command = windowsStopCommand(proc.pid ?? 0, force);
+      const stopper = spawn(command.file, command.args, { stdio: 'ignore', windowsHide: true });
+      stopper.on('error', () => {});
       return;
     }
     process.kill(-(proc.pid ?? 0), force ? 'SIGKILL' : 'SIGTERM');
