@@ -293,7 +293,7 @@ test('the release workflow has the three runners, the app verification commands,
   const release = readFileSync(join(workflowDir, 'release.yml'), 'utf8');
   const jobs = workflowJobs(release);
   assert.deepEqual(Object.keys(jobs).sort(), ['checksums', 'macos-arm64', 'macos-x64', 'windows']);
-  assert.match(jobs['macos-arm64'] ?? '', /runs-on:\s*macos-15/);
+  assert.match(jobs['macos-arm64'] ?? '', /runs-on:\s*macos-15\s*$/m);
   assert.match(jobs['macos-x64'] ?? '', /runs-on:\s*macos-15-intel/);
   assert.match(jobs['windows'] ?? '', /runs-on:\s*windows-latest/);
   for (const name of ['macos-arm64', 'macos-x64']) {
@@ -351,6 +351,32 @@ test('the release workflow has the three runners, the app verification commands,
   assert.deepEqual(loopbackListeners(sockets, [8080, 8081]), [8080]);
   assert.deepEqual(wildcardListeners(sockets, [8080, 8081]), [8081]);
 });
+
+test('the ci macos job runs on macos-15', () => {
+  const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(workflowJobs(ci).macos ?? '', /runs-on:\s*macos-15\s*$/m);
+});
+
+test('no workflow runs-on value or matrix entry is macos-latest', () => {
+  const workflowDir = join(root, '.github/workflows');
+  const hits: string[] = [];
+  for (const name of readdirSync(workflowDir).sort()) {
+    if (!name.endsWith('.yml') && !name.endsWith('.yaml')) continue;
+    const lines = readFileSync(join(workflowDir, name), 'utf8').split('\n');
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index] ?? '';
+      if (lineUsesMacosLatestRunner(line)) hits.push(`${name}:${index + 1}: ${line.trim()}`);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
+function lineUsesMacosLatestRunner(line: string): boolean {
+  const code = line.replace(/\s+#.*$/, '');
+  if (/^\s*(?:-\s*)?(?:[\w.-]+:\s*)?['"]?macos-latest['"]?\s*,?\s*$/.test(code)) return true;
+  const flow = /^\s*(?:-\s*)?[\w.-]+:\s*\[(.*)\]\s*$/.exec(code);
+  return flow?.[1]?.split(',').some((part) => /^['"]?macos-latest['"]?$/.test(part.trim())) ?? false;
+}
 
 function stepBlock(job: string, stepName: string): string {
   const marker = `- name: ${stepName}\n`;
