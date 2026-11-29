@@ -30,6 +30,13 @@ test('release dispatch selects win, mac, or all and keeps signing off Windows', 
   for (const name of ['macos-arm64', 'macos-x64']) {
     const job = jobs[name] ?? '';
     assert.match(job, /inputs\.publish != true && \(inputs\.targets == 'mac' \|\| inputs\.targets == 'all'\)/);
+    const packAt = job.indexOf('name: Pack and notarize');
+    const removeAt = job.indexOf('name: Remove the App Store Connect API key');
+    const verifyAt = job.indexOf('name: Verify theClockPoker.app');
+    const smokeAt = job.indexOf('packaged-smoke.mjs');
+    assert.ok(packAt >= 0 && removeAt > packAt && verifyAt > removeAt && smokeAt > verifyAt);
+    assert.match(job, /echo "APPLE_API_KEY=" >> "\$GITHUB_ENV"/);
+    assert.match(job, /if: always\(\)/);
     assert.match(job, /environment:\s*release/);
     assert.match(job, /release-preflight\.mjs/);
     assert.match(job, /THECLOCKPOKER_RELEASE: '1'/);
@@ -54,7 +61,9 @@ test('checksums runs for the jobs that succeeded and ignores skipped jobs', () =
     assert.match(checksums, new RegExp(`needs\\.${name}\\.result == 'skipped'`));
   }
   assert.match(checksums, /needs\.macos-arm64\.result == 'success' \|\|/);
-  assert.match(checksums, /write-checksums\.mjs artifacts "\$\{\{ inputs\.targets \}\}"/);
+  assert.match(checksums, /RELEASE_TARGETS: \$\{\{ inputs\.targets \}\}/);
+  assert.match(checksums, /write-checksums\.mjs artifacts "\$RELEASE_TARGETS"/);
+  assert.doesNotMatch(checksums, /write-checksums\.mjs artifacts "\$\{\{ inputs\.targets \}\}"/);
 });
 
 test('publish creates a draft on this repo and does not clear it unless asked', () => {

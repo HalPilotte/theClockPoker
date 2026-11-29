@@ -87,6 +87,15 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           CSC_NAME: ${{ env.CSC_NAME }}
         run: node scripts/release-mac.mjs -- --mac --arm64
+      - name: Remove the App Store Connect API key
+        run: |
+          set -euo pipefail
+          if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+            rm -f "$APPLE_API_KEY_PATH"
+          fi
+          unset APPLE_API_KEY APPLE_API_KEY_PATH
+          echo "APPLE_API_KEY=" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=" >> "$GITHUB_ENV"
       - name: Verify theClockPoker.app
         run: |
           set -euo pipefail
@@ -116,6 +125,8 @@ jobs:
           if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
             rm -f "$APPLE_API_KEY_PATH"
           fi
+          echo "APPLE_API_KEY=" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=" >> "$GITHUB_ENV"
 
   macos-x64:
     if: inputs.publish != true && (inputs.targets == 'mac' || inputs.targets == 'all')
@@ -180,6 +191,15 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           CSC_NAME: ${{ env.CSC_NAME }}
         run: node scripts/release-mac.mjs -- --mac --x64
+      - name: Remove the App Store Connect API key
+        run: |
+          set -euo pipefail
+          if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+            rm -f "$APPLE_API_KEY_PATH"
+          fi
+          unset APPLE_API_KEY APPLE_API_KEY_PATH
+          echo "APPLE_API_KEY=" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=" >> "$GITHUB_ENV"
       - name: Verify theClockPoker.app
         run: |
           set -euo pipefail
@@ -209,6 +229,8 @@ jobs:
           if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
             rm -f "$APPLE_API_KEY_PATH"
           fi
+          echo "APPLE_API_KEY=" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=" >> "$GITHUB_ENV"
 
   windows:
     if: inputs.publish != true && (inputs.targets == 'win' || inputs.targets == 'all')
@@ -272,7 +294,9 @@ jobs:
         with:
           path: artifacts
       - name: Write sha256sum checksums
-        run: node scripts/write-checksums.mjs artifacts "${{ inputs.targets }}"
+        env:
+          RELEASE_TARGETS: ${{ inputs.targets }}
+        run: node scripts/write-checksums.mjs artifacts "$RELEASE_TARGETS"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: SHA256SUMS
