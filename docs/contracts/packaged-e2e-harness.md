@@ -16,7 +16,7 @@ Placeholders are not credentials and not machine paths. `<localPort>` is the por
 - The local listener defaults to `8080`, the tunnel listener to `8081`, and the LAN port to `8082` (`resolveDesktopPorts` in `src/desktop/ports.ts`). The packaged shortcut listens on `127.0.0.1` for the local and tunnel ports only. It does not listen on the LAN port unless `LAN=1` or `--lan` is set, and the packaged start path MUST NOT pass either ([the security contract](desktop-and-tunnel-security.md), listener isolation). A note that called the local server `8081` does not match this tree. `8081` is the tunnel listener.
 - SEC-17 in that security contract is the lone-`config.json` refusal. It is not a port rule. The port-collision failure this gate has to stop flaking is the one in `test/desktop-ports.test.ts` (`resolveDesktopPorts` throws when the three ports are not distinct, before listen) together with the allocate-then-release race in `freePort()` in `scripts/packaged-smoke.mjs`. Two packaged processes, or that smoke and this harness, can lose the port between `close` and the app's `listen`.
 - The staff PIN dialog collects a new PIN and a confirmation. It has no old-PIN field (`electron/dialogs/pin.html`, `pin:set` in the security contract). "Change" is a second save. "Wrong PIN" is a refused login, plus the dialog refusing a mismatch or a trivial PIN.
-- `window.theclockpoker` is the preload bridge. The controller preload exposes `getTunnelStatus` only. The display preload exposes nothing. Dialog preloads expose only that dialog's channels. The harness MUST NOT add a write channel to the controller or display preload.
+- `window.theclockpoker` is the preload bridge. The controller preload exposes `getTunnelStatus`, and the Setup control in the security contract that opens the PIN dialog when no staff PIN is set. That call takes no arguments and returns nothing. The display preload exposes nothing. Dialog preloads expose only that dialog's channels. The harness MUST NOT add a write channel to the controller or display preload.
 - Playwright's stock `_electron.launch` prepends `--inspect=0` and waits for a stderr line `Debugger listening on ws://`. The shipped fuse `EnableNodeCliInspectArguments` is disabled, so Electron ignores `--inspect` and that line is never printed. Playwright's own launch notes say this fuse must not be false or launch times out. The decision is in [Test entry](#test-entry). The fuse stays disabled.
 - There is no `docs/tickets/T-211a` file in this tree. The release-contract text this gate updates is ADR 0001's publish gate and [the public-release runbook](../runbooks/public-release.md).
 - `npm test` runs `dist/test/*.test.js` only. It does not run this harness.
@@ -148,7 +148,7 @@ The adapter, in the harness only:
 
 **Binding.** A normal launch, with no debugging flag, prints no `DevTools listening` line and opens no DevTools listener. The suite runs that launch once per OS. It fails if stderr matches `DevTools listening`, or if the process listens on any port other than `<localPort>` and `<tunnelPort>`. The launch that Playwright attaches to passes only `--remote-debugging-port=0`. It MUST NOT pass a fixed port, including `9222`.
 
-The Security menu is not in the DOM. The controller preload MUST NOT grow a channel that opens dialogs. The harness opens a menu item by its existing label, from outside the page:
+The Security menu is not in the DOM. The controller preload MUST NOT grow a channel whose purpose is to let the harness open dialogs. The Setup control in the security contract, which opens the PIN dialog when no staff PIN is set, is the product control. The harness opens a menu item by its existing label, from outside the page:
 
 | Menu | Item label, from `securityMenu()` and `ShellModel.menu()` in `src/desktop/layout.ts` |
 | --- | --- |
@@ -193,7 +193,7 @@ For each launch, bind three sockets on `127.0.0.1` port `0`, read the ports, clo
 
 If the child exits before listen, or stderr contains `EADDRINUSE`, or the process prints the distinct-port error from `resolveDesktopPorts`, allocate a new triple and spawn once more. A second failure fails the test. Do not retry on any other error.
 
-The app cannot bind port `0` itself. `parseDesktopPort` rejects it. The harness chooses the ports.
+The packaged app cannot bind port `0` through `parseDesktopPort`. `parseDesktopPort` rejects it. The harness chooses the ports. Programmatic `port: 0` on `startDesktop()` is the ephemeral-local-port rule in [the security contract](desktop-and-tunnel-security.md). This harness does not use it.
 
 Unset `LAN`. Do not pass `--lan`. On first launch the harness asserts that `<lanPort>` is not accepting connections. The local and tunnel ports do listen, on `127.0.0.1` only. "No tunnel" means no token and no `cloudflared` child. It does not mean the tunnel port stays closed. The app always binds it (`createDesktopServers` in `src/server.ts`).
 
@@ -275,7 +275,7 @@ Footer labels `Countdown`, `Table`, and `Payout` are the first-launch content wh
 
 ### Set / Change Staff PIN modal
 
-`BrowserWindow`, `loadFile` of `electron/dialogs/pin.html`, title `Set / Change Staff PIN`. Parent is the controller. `show` stays false until `ready-to-show`.
+`BrowserWindow`, title `Set / Change Staff PIN`. The forward load is `clockdialog://app/pin.html` in [the security contract](desktop-and-tunnel-security.md). The 0.1.0 build calls `loadFile` on `electron/dialogs/pin.html` and the modal is blank. Parent is the controller. `show` stays false until `ready-to-show`.
 
 | Anchor | Existing on `0.1.0` | `data-testid` the app MUST add |
 | --- | --- | --- |
@@ -287,7 +287,7 @@ Footer labels `Countdown`, `Table`, and `Payout` are the first-launch content wh
 
 There is no old-PIN input. A test that waits for one does not match the product.
 
-The dialog stylesheet link is `../../public/theme.css`. The pack copies `public/` to `dist/public` (`scripts/copy-static.mjs`) and packs `dist/**` plus `electron/**`. That relative URL is `<asar>/public/theme.css`, which is not a packed path. The implementation MUST point `pin.html`, `reset.html`, and `tunnel.html` at stylesheets and scripts that exist inside the asar. A failed load of `theme.css` or `dialog.css` is a failure signal, not an allowlist entry. This is required for the suite to go green. It is also the first place to look for the blank modal. The regression test does not assume this is the only cause.
+The dialog stylesheet link is `../../public/theme.css`. The pack copies `public/` to `dist/public` (`scripts/copy-static.mjs`) and packs `dist/**` plus `electron/**`. That relative URL is `<asar>/public/theme.css`, which is not a packed path. The implementation MUST point `pin.html`, `reset.html`, and `tunnel.html` at stylesheets and scripts that exist inside the asar. A failed load of `theme.css` or `dialog.css` is a failure signal, not an allowlist entry. This is required for the suite to go green. It is also the first place to look for the blank modal. The regression test does not assume this is the only cause. The confirmed cause was the asar `file://` restriction.
 
 ### Reset Write Lock modal
 
