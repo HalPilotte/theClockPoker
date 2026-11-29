@@ -83,7 +83,7 @@ test('windows release review workflow matches the contract', () => {
   assert.doesNotMatch(yaml, /inputs\.version/);
   assert.equal(fetch.includes("printf '%s' \"$version\" | grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+$'"), true);
   assert.equal(fetch.includes('tag_version=${tag#v}'), true);
-  assert.match(fetch, /tag_name does not match package\.json version/);
+  assert.match(fetch, /if \[ "\$tag_version" != "\$version" \]; then\n\s*echo 'tag_name does not match package\.json version' >&2\n\s*exit 1/);
   assert.match(fetch, /version:\s*\$\{\{\s*steps\.draft\.outputs\.version\s*\}\}/);
   assert.match(getSteps[0]?.env ?? '', /GH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
   for (const step of fetchSteps) {
@@ -135,12 +135,14 @@ test('windows release review workflow matches the contract', () => {
   const resolved = resolve?.run ?? '';
   assert.match(resolve?.env ?? '', /RELEASE_VERSION:\s*\$\{\{\s*needs\.fetch\.outputs\.version\s*\}\}/);
   assert.doesNotMatch(resolved, /\$\{\{/);
-  assert.match(resolved, /if \(\$displayName -eq "theClockPoker \$version" -or \$displayName -eq 'theClockPoker'\)/);
-  assert.match(resolved, /\$displayName -eq "theClockPoker \$version"/);
-  assert.match(resolved, /\$displayName -eq 'theClockPoker'/);
+  assert.match(resolved, /if \(\$displayName -ceq "theClockPoker \$version" -or \$displayName -ceq 'theClockPoker'\)/);
+  assert.match(resolved, /\$displayName -ceq "theClockPoker \$version"/);
+  assert.match(resolved, /\$displayName -ceq 'theClockPoker'/);
+  assert.doesNotMatch(resolved, /\$displayName\s+-eq\b|DisplayName\s+-eq\b/);
   assert.match(resolved, /if \(-not \$displayName\.StartsWith\('theClockPoker'\)\) \{ continue \}/);
   assert.doesNotMatch(resolved, /DisplayName[^\n]*-like|DisplayName[^\n]*-match|-like[^\n]*DisplayName|-match[^\n]*DisplayName/);
   assert.doesNotMatch(resolved, /\$displayName\s+-like|\$displayName\s+-match/);
+  assert.match(resolved, /if \(\$chosen\.Count -ne 1\) \{\n\s*Write-ClockPrefix\b/);
   assert.match(resolved, /\[string\]\$entry\.DisplayVersion -ne \$version/);
   assert.match(resolved, /DisplayVersion: absent/);
   const hkcuAt = resolved.indexOf("Add-ClockMatches 'HKCU'");

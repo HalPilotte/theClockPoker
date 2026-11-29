@@ -310,7 +310,7 @@ jobs:
             foreach ($item in @(Get-ChildItem -LiteralPath $base)) {
               $props = Get-ItemProperty -LiteralPath $item.PSPath
               $displayName = [string]$props.DisplayName
-              if ($displayName -eq "theClockPoker $version" -or $displayName -eq 'theClockPoker') {
+              if ($displayName -ceq "theClockPoker $version" -or $displayName -ceq 'theClockPoker') {
                 $displayVersion = $null
                 if ($null -ne $props.PSObject.Properties['DisplayVersion']) {
                   $text = [string]$props.DisplayVersion
