@@ -84,7 +84,9 @@ export class DialogService {
     if (entry !== confirm) return { ok: false, error: 'mismatch' };
     try {
       this.deps.setPin(entry, this.aclHooks());
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'io';
+      process.stderr.write(`pin:set failed: ${message}\n`);
       return { ok: false, error: 'io' };
     }
     return { ok: true };

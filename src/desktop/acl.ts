@@ -45,7 +45,16 @@ export function applyRestrictiveAcl(
     }
   }
   const remove = exec('icacls', restrictiveAclRemoveArgs(file));
-  if (remove.status !== 0 && !benignAclRemove(remove)) throw new Error('ACL remove failed');
+  if (remove.status !== 0 && !benignAclRemove(remove)) {
+    for (const name of ['Everyone', 'Users', 'BUILTIN\\Users', '*S-1-1-0', '*S-1-5-32-545']) {
+      const one = exec('icacls', [file, '/remove', name]);
+      if (one.status !== 0 && !benignAclRemove(one)) {
+        const detail = `${one.stderr ?? ''} ${one.stdout ?? ''}`.trim();
+        console.error(detail ? `ACL remove failed: ${detail}` : 'ACL remove failed');
+        throw new Error(detail ? `ACL remove failed: ${detail}` : 'ACL remove failed');
+      }
+    }
+  }
 }
 
 function benignAclRemove(result: AclExecResult): boolean {
