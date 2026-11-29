@@ -11,6 +11,7 @@ import { openDesktopDatabase } from '../src/desktop/database.js';
 import { DialogService } from '../src/desktop/dialogs.js';
 import { readPin, saveDesktopPin, verifyPin } from '../src/pin.js';
 import { createApp, ensurePin, type Log } from '../src/server.js';
+import { cliBindFailure, fixedPorts } from './helpers/fixed-ports.js';
 
 const root = join(import.meta.dirname, '..', '..');
 const WRITER = 'src/config-file.ts';
@@ -130,7 +131,7 @@ test('CLI main() writes config.json beside clock.db and does not refuse', async 
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-cli-main-'));
   const database = new Database(join(dir, 'clock.db'));
   database.close();
-  const port = String(25000 + Math.floor(Math.random() * 15000));
+  const port = String(fixedPorts.cliConfigWriter);
   const server = join(import.meta.dirname, '..', 'src', 'server.js');
   const script = `
 import os, pty, select, signal, sys, time
@@ -201,8 +202,10 @@ sys.stdout.buffer.write(out)
       });
     });
     assert.equal(code, 0);
+    if (!output.includes(`Bound: http://127.0.0.1:${fixedPorts.cliConfigWriter}`)) {
+      assert.fail(cliBindFailure(fixedPorts.cliConfigWriter, output));
+    }
     assert.equal(output.includes('Refusing to write config.json'), false);
-    assert.match(output, /Bound:/);
     assert.equal(existsSync(join(dir, 'config.json')), true);
     assert.equal(existsSync(join(dir, 'theclockpoker.sqlite')), false);
     assert.equal(verifyPin('135790', readPin(join(dir, 'config.json'))!), true);

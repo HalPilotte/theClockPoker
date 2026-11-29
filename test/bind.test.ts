@@ -8,6 +8,7 @@ import { bindHost, lanEnabled, resolvePort } from '../src/bind.js';
 import { resolveDataDir } from '../src/paths.js';
 import { makeApp } from './helpers.js';
 import { envPrefixes } from '../src/packaging/retired.js';
+import { cliBindFailure, fixedPorts } from './helpers/fixed-ports.js';
 
 test('no-flag start binds 127.0.0.1 and never 0.0.0.0', async () => {
   assert.equal(lanEnabled(['node', 'dist/server.js'], {}), false);
@@ -29,6 +30,7 @@ test('LAN flag is only --lan or LAN=1', () => {
   assert.equal(lanEnabled(['node', 'server.js'], { LAN: 'true' }), false);
   assert.equal(lanEnabled(['node', 'server.js'], { LAN: '0' }), false);
   assert.equal(bindHost(true), '0.0.0.0');
+  assert.throws(() => resolvePort({ PORT: '0' }));
   assert.throws(() => resolvePort({ PORT: '5000' }));
   assert.throws(() => resolvePort({ PORT: '7000' }));
   assert.equal(resolvePort({}), 8080);
@@ -78,7 +80,7 @@ test('CLI startup warns once per retired variable and omits the value', async ()
   const secret = 'cli-retired-secret-9f3c';
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-cli-'));
   const names = envPrefixes().map((prefix) => `${prefix.toLowerCase()}data_dir`);
-  const port = String(20000 + Math.floor(Math.random() * 20000));
+  const port = String(fixedPorts.cliRetiredEnv);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     THECLOCKPOKER_DATA_DIR: dir,
@@ -96,7 +98,7 @@ test('CLI startup warns once per retired variable and omits the value', async ()
     const ready = await new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
         child.kill('SIGKILL');
-        reject(new Error(`CLI did not start\n${output}`));
+        reject(new Error(cliBindFailure(fixedPorts.cliRetiredEnv, output)));
       }, 15000);
       const watch = () => {
         if (!output.includes('Bound:')) return;
@@ -107,9 +109,10 @@ test('CLI startup warns once per retired variable and omits the value', async ()
       child.stderr?.on('data', watch);
       child.on('exit', () => {
         clearTimeout(timer);
-        reject(new Error(`CLI exited early\n${output}`));
+        reject(new Error(cliBindFailure(fixedPorts.cliRetiredEnv, output || 'exited before Bound:')));
       });
     });
+    assert.match(ready, new RegExp(`Bound: http://127\\.0\\.0\\.1:${fixedPorts.cliRetiredEnv}\\b`));
     assert.equal(ready.includes(secret), false);
     for (const name of names) {
       const hits = ready.split('\n').filter((line) => line.includes(name));

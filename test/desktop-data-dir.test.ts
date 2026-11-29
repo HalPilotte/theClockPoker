@@ -10,8 +10,18 @@ import { readPin, saveDesktopPin } from '../src/pin.js';
 import { writeTunnelFields } from '../src/desktop/tunnel-config.js';
 import { startDesktop } from '../src/desktop/runtime.js';
 import { envPrefixes } from '../src/packaging/retired.js';
+import { fixedPorts } from './helpers/fixed-ports.js';
 
 const root = join(import.meta.dirname, '..', '..');
+
+function desktopPortsEnv(dir: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    THECLOCKPOKER_DATA_DIR: dir,
+    THECLOCKPOKER_TUNNEL_PORT: String(fixedPorts.desktopDataDirTunnel),
+    THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopDataDirLan),
+    ...extra,
+  };
+}
 
 test('desktop defaults end in theClockPoker', () => {
   const source = readFileSync(join(root, 'src/desktop/data-dir.ts'), 'utf8');
@@ -46,15 +56,14 @@ test('desktop ignores a retired data-dir environment variable', async () => {
     mkdirSync(home);
     const marker = Buffer.from(`marker-${prefix}`);
     writeFileSync(join(retiredDir, 'marker.bin'), marker);
-    const { local, tunnel, lan } = await reservePorts();
     const name = `${prefix.toLowerCase()}data_dir`;
     try {
       const running = await startDesktop({
+        port: 0,
         env: {
           [name]: retiredDir,
-          THECLOCKPOKER_LOCAL_PORT: String(local),
-          THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-          THECLOCKPOKER_LAN_PORT: String(lan),
+          THECLOCKPOKER_TUNNEL_PORT: String(fixedPorts.desktopDataDirTunnel),
+          THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopDataDirLan),
         },
         platform: 'linux',
         home,
@@ -95,16 +104,10 @@ test('a neighboring trial folder is not opened', async () => {
   const clock = Buffer.from('not-a-real-clock-db');
   writeFileSync(join(trial, 'marker.txt'), marker);
   writeFileSync(join(trial, 'clock.db'), clock);
-  const { local, tunnel, lan } = await reservePorts();
   try {
     const running = await startDesktop({
-      env: {
-        THECLOCKPOKER_DATA_DIR: desktop,
-        THECLOCKPOKER_LOCAL_PORT: String(local),
-        THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-        THECLOCKPOKER_LAN_PORT: String(lan),
-        LAN: '1',
-      },
+      port: 0,
+      env: desktopPortsEnv(desktop, { LAN: '1' }),
       platform: 'linux',
       home: rootDir,
     });
@@ -134,16 +137,11 @@ test('startup refuses each trial clock file and does not read config.json', asyn
     writeFileSync(configPath, config);
     const before = snapshot(dir);
     chmodSync(configPath, 0);
-    const { local, tunnel, lan } = await reservePorts();
     try {
       await assert.rejects(
         () => startDesktop({
-          env: {
-            THECLOCKPOKER_DATA_DIR: dir,
-            THECLOCKPOKER_LOCAL_PORT: String(local),
-            THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-            THECLOCKPOKER_LAN_PORT: String(lan),
-          },
+          port: 0,
+          env: desktopPortsEnv(dir),
           platform: 'linux',
           home: dir,
         }),
@@ -169,16 +167,11 @@ test('startup refuses each trial clock file and does not read config.json', asyn
   writeFileSync(join(both, 'clock.db-wal'), wal);
   writeFileSync(join(both, 'config.json'), bothConfig);
   const before = snapshot(both);
-  const reserved = await reservePorts();
   try {
     await assert.rejects(
       () => startDesktop({
-        env: {
-          THECLOCKPOKER_DATA_DIR: both,
-          THECLOCKPOKER_LOCAL_PORT: String(reserved.local),
-          THECLOCKPOKER_TUNNEL_PORT: String(reserved.tunnel),
-          THECLOCKPOKER_LAN_PORT: String(reserved.lan),
-        },
+        port: 0,
+        env: desktopPortsEnv(both),
         platform: 'linux',
         home: both,
       }),
@@ -281,15 +274,10 @@ test('SEC-17 case folding follows the injected platform', async () => {
   try {
     for (const platform of ['darwin', 'win32'] as const) {
       const recorded = recordingFs();
-      const { local, tunnel, lan } = await reservePorts();
       await assert.rejects(
         () => startDesktop({
-          env: {
-            THECLOCKPOKER_DATA_DIR: configOnly,
-            THECLOCKPOKER_LOCAL_PORT: String(local),
-            THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-            THECLOCKPOKER_LAN_PORT: String(lan),
-          },
+          port: 0,
+          env: desktopPortsEnv(configOnly),
           platform,
           home: configOnly,
           fs: recorded.fs,
@@ -308,14 +296,9 @@ test('SEC-17 case folding follows the injected platform', async () => {
     assert.equal(assertNoTrialFiles(configOnly, 'linux'), configOnly);
     assert.throws(() => assertNoTrialFiles(foldedSqlite, 'linux'), /config\.json/);
     assert.equal(assertNoTrialFiles(foldedClock, 'linux'), foldedClock);
-    const { local, tunnel, lan } = await reservePorts();
     const running = await startDesktop({
-      env: {
-        THECLOCKPOKER_DATA_DIR: configOnly,
-        THECLOCKPOKER_LOCAL_PORT: String(local),
-        THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-        THECLOCKPOKER_LAN_PORT: String(lan),
-      },
+      port: 0,
+      env: desktopPortsEnv(configOnly),
       platform: 'linux',
       home: configOnly,
     });
@@ -336,14 +319,9 @@ test('SEC-17 two starts on an empty directory succeed with no PIN', async () => 
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-two-'));
   try {
     for (const _attempt of [1, 2]) {
-      const { local, tunnel, lan } = await reservePorts();
       const running = await startDesktop({
-        env: {
-          THECLOCKPOKER_DATA_DIR: dir,
-          THECLOCKPOKER_LOCAL_PORT: String(local),
-          THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-          THECLOCKPOKER_LAN_PORT: String(lan),
-        },
+        port: 0,
+        env: desktopPortsEnv(dir),
         platform: 'linux',
         home: dir,
       });
@@ -413,16 +391,11 @@ test('startup logs each ignored retired variable name and not its value', async 
   const names = envPrefixes().map((prefix) => `${prefix.toLowerCase()}data_dir`);
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-env-'));
   const logs: string[] = [];
-  const { local, tunnel, lan } = await reservePorts();
-  const env: NodeJS.ProcessEnv = {
-    THECLOCKPOKER_DATA_DIR: dir,
-    THECLOCKPOKER_LOCAL_PORT: String(local),
-    THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-    THECLOCKPOKER_LAN_PORT: String(lan),
-  };
+  const env = desktopPortsEnv(dir);
   for (const name of names) env[name] = secret;
   try {
     const running = await startDesktop({
+      port: 0,
       env,
       platform: 'linux',
       home: dir,
@@ -556,15 +529,10 @@ async function refuseBothStarts(dir: string, configPath: string, secret: string)
   assert.deepEqual(snapshot(dir), before);
   const recorded = recordingFs();
   for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const { local, tunnel, lan } = await reservePorts();
     await assert.rejects(
       () => startDesktop({
-        env: {
-          THECLOCKPOKER_DATA_DIR: dir,
-          THECLOCKPOKER_LOCAL_PORT: String(local),
-          THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-          THECLOCKPOKER_LAN_PORT: String(lan),
-        },
+        port: 0,
+        env: desktopPortsEnv(dir),
         platform: 'linux',
         home: dir,
         fs: recorded.fs,
@@ -580,32 +548,5 @@ async function refuseBothStarts(dir: string, configPath: string, secret: string)
     assert.deepEqual(snapshot(dir), before);
     assert.equal(recorded.calls.filter((call) => call.method === 'readdirSync').length, attempt);
     assertListingOnly(recorded.calls, dir, configPath);
-  }
-}
-
-async function reservePorts(): Promise<{ local: number; tunnel: number; lan: number }> {
-  const { createServer } = await import('node:net');
-  const servers: import('node:net').Server[] = [];
-  const open = () =>
-    new Promise<void>((resolve, reject) => {
-      const server = createServer();
-      servers.push(server);
-      server.on('error', reject);
-      server.listen(0, '127.0.0.1', () => resolve());
-    });
-  try {
-    await open();
-    await open();
-    await open();
-    const ports = servers.map((server) => {
-      const address = server.address();
-      return address && typeof address === 'object' ? address.port : 0;
-    });
-    if (ports.some((port) => port === 0) || new Set(ports).size !== ports.length) {
-      throw new Error('listeners did not bind three distinct ephemeral ports');
-    }
-    return { local: ports[0] ?? 0, tunnel: ports[1] ?? 0, lan: ports[2] ?? 0 };
-  } finally {
-    await Promise.all(servers.map((server) => new Promise<void>((done) => server.close(() => done()))));
   }
 }

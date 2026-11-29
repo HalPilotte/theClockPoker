@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createSign, generateKeyPairSync, webcrypto, type KeyObject } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, createServer, type Server } from 'node:http';
-import { connect, createServer as createNetServer } from 'node:net';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { describe } from 'node:test';
@@ -12,6 +12,7 @@ import { DialogService } from '../src/desktop/dialogs.js';
 import { parseDesktopPort } from '../src/desktop/ports.js';
 import { sseHeartbeatMs } from '../src/desktop/sse.js';
 import { startDesktop } from '../src/desktop/runtime.js';
+import { fixedPorts } from './helpers/fixed-ports.js';
 import { DOCUMENT_CSP, HSTS } from '../src/desktop/tunnel-policy.js';
 import { OFFLINE_BADGE, offlineBadge, tunnelStatusForWindow } from '../src/desktop/tunnel-status.js';
 import { tunnelTokenPaths } from '../src/desktop/tunnel-config.js';
@@ -82,30 +83,33 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     }
 
     const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-sec1-'));
-    const ports = await threePorts();
+    const tunnel = fixedPorts.sec1Tunnel;
+    const lan = fixedPorts.sec1Lan;
     let running: DesktopHandle | null = null;
     try {
       running = await startDesktop({
+        port: 0,
         log: silent,
         sleep: async () => {},
         publicHosts: ['clock.example.com'],
         env: {
           THECLOCKPOKER_DATA_DIR: dir,
-          THECLOCKPOKER_LOCAL_PORT: String(ports.local),
-          THECLOCKPOKER_TUNNEL_PORT: String(ports.tunnel),
-          THECLOCKPOKER_LAN_PORT: String(ports.lan),
+          THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
+          THECLOCKPOKER_LAN_PORT: String(lan),
           LAN: '1',
         },
       });
-      assertLoopback(running, ports.local, ports.tunnel);
-      await refused(ports.lan);
-      assertNoWildcard([ports.local, ports.tunnel, ports.lan]);
-      const crossed = await call(ports.tunnel, 'GET', '/control', { host: `127.0.0.1:${ports.local}` });
+      const local = running.localPort;
+      assert.notEqual(local, 0);
+      assertLoopback(running, local, tunnel);
+      await refused(lan);
+      assertNoWildcard([local, tunnel, lan]);
+      const crossed = await call(tunnel, 'GET', '/control', { host: `127.0.0.1:${local}` });
       assert.equal(crossed.status, 421);
       assert.equal(json(crossed.body).error, 'bad_host');
       assert.equal(crossed.body.includes('High Hand Control'), false);
       assert.equal(crossed.body.includes('<html'), false);
-      const localPublic = await call(ports.local, 'GET', '/control', { host: 'clock.example.com' });
+      const localPublic = await call(local, 'GET', '/control', { host: 'clock.example.com' });
       assert.equal(localPublic.status, 421);
       assert.equal(json(localPublic.body).error, 'bad_host');
 
@@ -113,19 +117,21 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
       running.db.prepare(`INSERT INTO settings (key, value) VALUES ('lan', '1')`).run();
       await running.close();
       running = await startDesktop({
+        port: 0,
         log: silent,
         sleep: async () => {},
         publicHosts: ['clock.example.com'],
         env: {
           THECLOCKPOKER_DATA_DIR: dir,
-          THECLOCKPOKER_LOCAL_PORT: String(ports.local),
-          THECLOCKPOKER_TUNNEL_PORT: String(ports.tunnel),
-          THECLOCKPOKER_LAN_PORT: String(ports.lan),
+          THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
+          THECLOCKPOKER_LAN_PORT: String(lan),
         },
       });
-      assertLoopback(running, ports.local, ports.tunnel);
-      await refused(ports.lan);
-      assertNoWildcard([ports.local, ports.tunnel, ports.lan]);
+      const localAgain = running.localPort;
+      assert.notEqual(localAgain, 0);
+      assertLoopback(running, localAgain, tunnel);
+      await refused(lan);
+      assertNoWildcard([localAgain, tunnel, lan]);
     } finally {
       await running?.close();
       rmSync(dir, { recursive: true, force: true });
@@ -299,7 +305,7 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     try {
       assert.equal(sseHeartbeatMs(), 15_000);
       assert.throws(() => sseHeartbeatMs(30_001), /30 seconds or less/);
-      assert.throws(() => createDesktopServers({ dataDir: fx.dir, localPort: 18080, tunnelPort: 18081, heartbeatMs: 31_000 }), /30 seconds/);
+      assert.throws(() => createDesktopServers({ dataDir: fx.dir, localPort: fixedPorts.heartbeatSecLocal, tunnelPort: fixedPorts.heartbeatSecTunnel, heartbeatMs: 31_000 }), /30 seconds/);
 
       for (const path of ['/display', '/api/state', '/api/events']) {
         const closed = await call(fx.ports.tunnelPort, 'GET', path, { host: 'clock.example.com' });
@@ -426,7 +432,7 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
 
   test('a stolen probe port does not stop SEC-5 from binding an ephemeral port', async () => {
     const net = await import('node:net');
-    const held: Array<ReturnType<typeof createNetServer>> = [];
+    const held: Array<import('node:net').Server> = [];
     const original = net.Server.prototype.close;
     net.Server.prototype.close = function (this: import('node:net').Server, callback?: (error?: Error) => void) {
       const address = this.address();
@@ -1436,35 +1442,6 @@ function assertNoMetrics(): void {
         assert.fail(`metrics port ${port} is listening`);
       }
     }
-  }
-}
-
-async function threePorts(): Promise<{ local: number; tunnel: number; lan: number; localPort: number; tunnelPort: number; lanPort: number }> {
-  const servers: Array<ReturnType<typeof createNetServer>> = [];
-  const open = () =>
-    new Promise<void>((resolvePromise, reject) => {
-      const server = createNetServer();
-      servers.push(server);
-      server.on('error', reject);
-      server.listen(0, '127.0.0.1', () => resolvePromise());
-    });
-  try {
-    await open();
-    await open();
-    await open();
-    const ports = servers.map((server) => {
-      const address = server.address();
-      return address && typeof address === 'object' ? address.port : 0;
-    });
-    if (ports.some((port) => port === 0) || new Set(ports).size !== ports.length) {
-      throw new Error('listeners did not bind three distinct ephemeral ports');
-    }
-    const local = ports[0] ?? 0;
-    const tunnel = ports[1] ?? 0;
-    const lan = ports[2] ?? 0;
-    return { local, tunnel, lan, localPort: local, tunnelPort: tunnel, lanPort: lan };
-  } finally {
-    await Promise.all(servers.map((server) => new Promise<void>((done) => server.close(() => done()))));
   }
 }
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { savePin } from '../src/pin.js';
+import { cliBindFailure, fixedPorts } from './helpers/fixed-ports.js';
 
 const py = `
 import os, pty, select, signal, sys, time
@@ -28,7 +29,7 @@ while time.time() < deadline and b'Bound:' not in buf:
     if not chunk:
         break
     buf += chunk
-if b'Bound:' not in buf:
+if f'Bound: http://127.0.0.1:{port}'.encode() not in buf:
     try:
         os.kill(pid, signal.SIGKILL)
     except OSError:
@@ -53,17 +54,20 @@ test('one SIGINT exits while the reset line reader is active', async () => {
   const root = join(import.meta.dirname, '..', '..');
   const dataDir = mkdtempSync(join(tmpdir(), 'theclockpoker-sigint-'));
   savePin(join(dataDir, 'config.json'), '135790');
-  const port = String(24000 + Math.floor(Math.random() * 10000));
+  const port = String(fixedPorts.cliSigint);
+  let output = '';
   try {
     const child = spawn(
       'python3',
       ['-c', py, port, dataDir, root, process.execPath, join(root, 'dist', 'src', 'server.js')],
-      { stdio: ['ignore', 'inherit', 'inherit'] },
+      { stdio: ['ignore', 'pipe', 'pipe'] },
     );
+    child.stdout?.on('data', (chunk: Buffer) => { output += chunk.toString('utf8'); });
+    child.stderr?.on('data', (chunk: Buffer) => { output += chunk.toString('utf8'); });
     const code = await new Promise<number>((resolve, reject) => {
       const timer = setTimeout(() => {
         child.kill('SIGKILL');
-        reject(new Error('sigint test hung'));
+        reject(new Error(cliBindFailure(fixedPorts.cliSigint, output || 'exited before Bound:')));
       }, 25000);
       child.on('error', (error) => {
         clearTimeout(timer);
@@ -74,7 +78,7 @@ test('one SIGINT exits while the reset line reader is active', async () => {
         resolve(status ?? 1);
       });
     });
-    assert.equal(code, 0);
+    if (code !== 0) assert.fail(cliBindFailure(fixedPorts.cliSigint, output || `exit ${code} before Bound:`));
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

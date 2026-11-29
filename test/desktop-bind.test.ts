@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createServer, connect } from 'node:net';
+import { connect } from 'node:net';
 import { request as httpClient } from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -9,6 +9,7 @@ import test from 'node:test';
 import { desktopHostAllowed, normalizeHost, PUBLIC_HOSTS, readHostHeader } from '../src/desktop/host.js';
 import { startDesktop } from '../src/desktop/runtime.js';
 import type { DesktopHandle } from '../src/server.js';
+import { fixedPorts } from './helpers/fixed-ports.js';
 
 const configuredHosts = ['clock.example.com'];
 
@@ -43,29 +44,32 @@ test('desktop argv binds two loopback sockets and does not open 0.0.0.0', async 
   writeFileSync(join(sibling, 'clock.db-wal'), clockWal);
   const dataDir = join(dir, 'theClockPoker');
   writeFileSync(join(dir, 'ignored.json'), '{"lan":true}\n');
-  const ports = await threePorts();
+  const tunnel = fixedPorts.desktopBindTunnel;
+  const lan = fixedPorts.desktopBindLan;
   let running: DesktopHandle | null = null;
   try {
     const log = { info() {}, warn() {}, error() {} };
     running = await startDesktop({
+      port: 0,
       log,
       publicHosts: configuredHosts,
       env: {
         THECLOCKPOKER_DATA_DIR: dataDir,
-        THECLOCKPOKER_LOCAL_PORT: String(ports.local),
-        THECLOCKPOKER_TUNNEL_PORT: String(ports.tunnel),
-        THECLOCKPOKER_LAN_PORT: String(ports.lan),
+        THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
+        THECLOCKPOKER_LAN_PORT: String(lan),
         LAN: '1',
       },
     });
+    let local = running.localPort;
     const localAddr = running.local.server.address();
     const tunnelAddr = running.tunnel.server.address();
     assert.equal(localAddr && typeof localAddr === 'object' ? localAddr.address : '', '127.0.0.1');
     assert.equal(tunnelAddr && typeof tunnelAddr === 'object' ? tunnelAddr.address : '', '127.0.0.1');
-    assert.equal(localAddr && typeof localAddr === 'object' ? localAddr.port : 0, ports.local);
-    assert.equal(tunnelAddr && typeof tunnelAddr === 'object' ? tunnelAddr.port : 0, ports.tunnel);
-    assertNoWildcard([ports.local, ports.tunnel, ports.lan]);
-    await probe(ports.lan);
+    assert.equal(localAddr && typeof localAddr === 'object' ? localAddr.port : 0, local);
+    assert.notEqual(local, 0);
+    assert.equal(tunnelAddr && typeof tunnelAddr === 'object' ? tunnelAddr.port : 0, tunnel);
+    assertNoWildcard([local, tunnel, lan]);
+    await probe(lan);
     assert.deepEqual(readFileSync(join(sibling, 'clock.db')), clockDb);
     assert.deepEqual(readFileSync(join(sibling, 'clock.db-wal')), clockWal);
     const sessions = running.db.prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number };
@@ -77,56 +81,59 @@ test('desktop argv binds two loopback sockets and does not open 0.0.0.0', async 
     running.db.prepare(`INSERT INTO settings (key, value) VALUES ('lan', '1')`).run();
     await running.close();
     running = await startDesktop({
+      port: 0,
       log,
       publicHosts: configuredHosts,
       env: {
         THECLOCKPOKER_DATA_DIR: dataDir,
-        THECLOCKPOKER_LOCAL_PORT: String(ports.local),
-        THECLOCKPOKER_TUNNEL_PORT: String(ports.tunnel),
-        THECLOCKPOKER_LAN_PORT: String(ports.lan),
+        THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
+        THECLOCKPOKER_LAN_PORT: String(lan),
         LAN: '1',
       },
     });
+    local = running.localPort;
     const again = running.local.server.address();
     assert.equal(again && typeof again === 'object' ? again.address : '', '127.0.0.1');
-    assertNoWildcard([ports.local, ports.tunnel]);
+    assert.equal(again && typeof again === 'object' ? again.port : 0, local);
+    assert.notEqual(local, 0);
+    assertNoWildcard([local, tunnel]);
 
-    const localOk = await get(ports.local, `127.0.0.1:${ports.local}`, '/display');
+    const localOk = await get(local, `127.0.0.1:${local}`, '/display');
     assert.equal(localOk.status, 200);
     assert.match(localOk.body, /<html/i);
-    const localHost = await get(ports.local, 'localhost:' + ports.local, '/control');
+    const localHost = await get(local, 'localhost:' + local, '/control');
     assert.equal(localHost.status, 200);
-    const localPublic = await get(ports.local, 'clock.example.com', '/control');
+    const localPublic = await get(local, 'clock.example.com', '/control');
     assert.equal(localPublic.status, 421);
     assert.match(localPublic.body, /"error":"bad_host"/);
     assert.doesNotMatch(localPublic.body, /<html/i);
 
-    const tunnelPublic = await get(ports.tunnel, 'clock.example.com', '/display');
+    const tunnelPublic = await get(tunnel, 'clock.example.com', '/display');
     assert.equal(tunnelPublic.status, 401);
     assert.match(tunnelPublic.body, /"error":"access_required"/);
-    const tunnelPorted = await get(ports.tunnel, 'clock.example.com:443', '/display');
+    const tunnelPorted = await get(tunnel, 'clock.example.com:443', '/display');
     assert.equal(tunnelPorted.status, 401);
-    const tunnelCase = await rawGet(ports.tunnel, 'Clock.Example.COM', '/display');
+    const tunnelCase = await rawGet(tunnel, 'Clock.Example.COM', '/display');
     assert.equal(tunnelCase.status, 401);
     assert.match(tunnelCase.body, /access_required/);
     for (const host of [
-      `127.0.0.1:${ports.local}`,
-      `127.0.0.1:${ports.tunnel}`,
-      `localhost:${ports.tunnel}`,
+      `127.0.0.1:${local}`,
+      `127.0.0.1:${tunnel}`,
+      `localhost:${tunnel}`,
       'clock.example.com.',
       'user@clock.example.com',
       'theclock poker.com',
     ]) {
-      const denied = await rawGet(ports.tunnel, host, '/control');
+      const denied = await rawGet(tunnel, host, '/control');
       assert.equal(denied.status, 421, host);
       assert.match(denied.body, /bad_host/);
       assert.doesNotMatch(denied.body, /<html/i);
     }
-    const localDot = await rawGet(ports.local, 'clock.example.com.', '/display');
+    const localDot = await rawGet(local, 'clock.example.com.', '/display');
     assert.equal(localDot.status, 421);
     const multi = await rawRequest(
-      ports.tunnel,
-      `GET /control HTTP/1.1\r\nHost: clock.example.com\r\nHost: 127.0.0.1:${ports.local}\r\nConnection: close\r\n\r\n`,
+      tunnel,
+      `GET /control HTTP/1.1\r\nHost: clock.example.com\r\nHost: 127.0.0.1:${local}\r\nConnection: close\r\n\r\n`,
     );
     assert.notEqual(multi.status, 200);
     assert.doesNotMatch(multi.body, /<html/i);
@@ -190,31 +197,5 @@ function assertNoWildcard(ports: number[]): void {
     if (!ports.includes(port) || parts[3] !== '0A') continue;
     assert.notEqual(ip, '00000000', `wildcard listener on ${port}`);
     assert.notEqual(ip, '00000000000000000000000000000000');
-  }
-}
-
-async function threePorts(): Promise<{ local: number; tunnel: number; lan: number }> {
-  const servers: Array<ReturnType<typeof createServer>> = [];
-  const open = () =>
-    new Promise<void>((resolve, reject) => {
-      const server = createServer();
-      servers.push(server);
-      server.on('error', reject);
-      server.listen(0, '127.0.0.1', () => resolve());
-    });
-  try {
-    await open();
-    await open();
-    await open();
-    const ports = servers.map((server) => {
-      const address = server.address();
-      return address && typeof address === 'object' ? address.port : 0;
-    });
-    if (ports.some((port) => port === 0) || new Set(ports).size !== ports.length) {
-      throw new Error('listeners did not bind three distinct ephemeral ports');
-    }
-    return { local: ports[0] ?? 0, tunnel: ports[1] ?? 0, lan: ports[2] ?? 0 };
-  } finally {
-    await Promise.all(servers.map((server) => new Promise<void>((done) => server.close(() => done()))));
   }
 }
