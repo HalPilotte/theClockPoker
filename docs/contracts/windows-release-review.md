@@ -49,19 +49,22 @@ Every job sets `timeout-minutes`. `fetch` is 10. `review` is 45.
 
 Every third-party `uses:` is a full 40-character commit SHA, with the version tag in a trailing comment, the same way `release.yml` and `e2e-packaged.yml` pin actions. A floating tag such as `@v4` is not allowed in this file. A `uses:` of a local workflow path is not an action SHA.
 
-`fetch` starts at `permissions: contents: read`. See [WRR-8](#wrr-8-pre-approved-permission-raise) for the one pre-approved change. `review` is `permissions: contents: read`.
+`fetch` is `permissions: contents: write`. `review` is `permissions: contents: read`. [WRR-8](#wrr-8-pre-approved-permission-raise) records why `fetch` is `write`.
 
 ## WRR-4. Job `fetch`
 
 `fetch` runs on `ubuntu-latest`. It does not execute the installer.
 
-`fetch` has no `actions/checkout`. It does not run npm, node, or a script from the repository. The release GET, the two asset GETs, the draft and target checks, and the digest check are inline `run:` shell in the workflow file.
+`fetch` has no `actions/checkout`. It does not run npm, node, or a script from the repository. The release GET, the two asset GETs, the `package.json` GET, the draft and target checks, the version check, and the digest check are inline `run:` shell in the workflow file.
 
 The calls are GET only:
 
 - `GET /repos/${{ github.repository }}/releases/<release_id>`
 - `GET /repos/${{ github.repository }}/releases/assets/<asset_id>` for the exe, with `Accept: application/octet-stream`
 - `GET /repos/${{ github.repository }}/releases/assets/<asset_id>` for `SHA256SUMS`, with `Accept: application/octet-stream`
+- `GET /repos/HalPilotte/theClockPoker/contents/package.json?ref=<expected_target>`
+
+The `package.json` GET is the one API call added to the three above. It uses the same step-level `GH_TOKEN` env as those GETs. `ref` is `expected_target` from that step's `env`. The job reads the `version` field. The value must match `^\d+\.\d+\.\d+$`. The draft `tag_name`, with one leading `v` stripped, must equal that `version`. A mismatch fails the job. `fetch` exposes the accepted value as the job output `version`. No other API call is added.
 
 The release id and the asset ids come from step `env`, not from a `${{ inputs.` expression inside the `run:` body. The job fails unless `draft` is true and `target_commitish` equals `expected_target`. It finds the asset whose name is `asset_name` and the asset whose name is `SHA256SUMS`, and it downloads each by asset id. It does not use `browser_download_url`.
 
@@ -94,7 +97,7 @@ In `.github/workflows/windows-release-review.yml`, the following are forbidden:
 - `actions/upload-release-asset`, or any other action whose effect is to upload a release asset.
 - `curl --location-trusted`.
 
-The API calls are the three GETs in [WRR-4](#wrr-4-job-fetch). Another API call is a change under [WRR-20](#wrr-20-change-control).
+The API calls are the four GETs in [WRR-4](#wrr-4-job-fetch). Another API call is a change under [WRR-20](#wrr-20-change-control).
 
 ## WRR-6. Job `review`
 
@@ -114,7 +117,7 @@ The job runs `Get-AuthenticodeSignature` on the exe and writes the status to the
 
 ## WRR-8. Pre-approved permission raise
 
-GitHub shows a draft release only to a caller with push access, so `fetch` is expected to need `contents: write`. The workflow starts at `contents: read`. If a run shows the draft is invisible (HTTP 404), the only change is to raise the `fetch` job to `contents: write`. The pull request that does that records the run URL. [ADR 0002](../adr/0002-windows-release-review-on-hosted-runner.md) pre-approves that raise. It does not need a contract amendment. No other job's permissions change with it. The static test in [WRR-18](#wrr-18-static-test) accepts `contents: read` or `contents: write` on `fetch`, and accepts no other permission on that job. The raise does not move `github.token`. It stays on the step-level `env` of the GET steps in [WRR-4](#wrr-4-job-fetch).
+GitHub shows a draft release only to a caller with push access, so `fetch` needs `contents: write`. HTTP 403 (`Resource not accessible by integration`) and HTTP 404 are the same trigger. Run https://github.com/HalPilotte/theClockPoker/actions/runs/46268829301 returned 403. [ADR 0002](../adr/0002-windows-release-review-on-hosted-runner.md) pre-approved raising `fetch` alone to `contents: write`. That raise is applied in PR #22, merged as `b728201`. `fetch` is exactly `permissions: contents: write`. `review` is exactly `permissions: contents: read`. Neither job has any other permission. The static test in [WRR-18](#wrr-18-static-test) pins `fetch` at exactly `contents: write` and `review` at `contents: read`, with no other permission. The raise does not move `github.token`. It stays on the step-level `env` of the GET steps in [WRR-4](#wrr-4-job-fetch).
 
 ## WRR-9. Silent install
 
@@ -128,7 +131,13 @@ Start-Process -FilePath <exe> -ArgumentList '/S' -Wait -PassThru
 
 ## WRR-10. Installed path
 
-Find the Uninstall entries whose `DisplayName` is `theClockPoker`. Search `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` first, then the same key under HKLM. Exactly one entry must match. Zero matches, or more than one match, fails the job.
+`review` takes `version` from the `fetch` job output. The shell step that resolves the install directory receives it through step `env` and quotes it.
+
+Find the Uninstall entries under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` first, then the same key under HKLM. A match is an entry whose `DisplayName` is exactly `theClockPoker <version>` or exactly `theClockPoker`. Exactly one entry matches in total. Zero matches, or more than one match, fails the job. The compare is the whole string. There is no regex and no prefix match. `theClockPoker 0.1.1` does not match version `0.1.0`. `theClockPoker Beta` does not match. electron-builder's default `uninstallDisplayName` is `${productName} ${version}`. Gate B run https://github.com/HalPilotte/theClockPoker/actions/runs/46271730174 showed that form.
+
+If the matched entry has `DisplayVersion`, it must equal `version`. If `DisplayVersion` is absent, the summary records `DisplayVersion: absent`.
+
+On zero matches or more than one match, the job fails and logs the key name, `DisplayName`, and `DisplayVersion` for every Uninstall entry whose `DisplayName` starts with `theClockPoker`. It logs nothing else. A missing `DisplayVersion` is logged as absent.
 
 electron-builder's NSIS installer does not write `InstallLocation` on that entry. The install directory is read from that entry's `UninstallString`. The value must begin with a double-quoted path. The quoted path must end with `\Uninstall theClockPoker.exe`. The install directory is that path's parent. Anything else fails. The directory must contain `theClockPoker.exe`. That file is the installed exe.
 
@@ -200,6 +209,11 @@ The implementation adds `test/windows-release-review-workflow.test.ts` in the sa
 - The four screenshot names.
 - `THECLOCKPOKER_E2E_RELEASE_REVIEW` and `THECLOCKPOKER_E2E_EXECUTABLE`.
 - Checkout `ref` set from `inputs.expected_target`.
+- `fetch` permissions are exactly `contents: write`, and `review` permissions are exactly `contents: read`, with no other permission on either job.
+- The `package.json` contents GET is the only API call added to the release GET and the two asset GETs.
+- `fetch` validates `package.json` `version` with `^\d+\.\d+\.\d+$` and rejects a mismatch with the draft `tag_name` after one leading `v` is stripped.
+- `DisplayName` match is the exact string `theClockPoker <version>` or the exact string `theClockPoker`. The workflow rejects `theClockPoker 0.1.1` when `version` is `0.1.0`, and rejects `theClockPoker Beta`.
+- When `DisplayVersion` is present it equals `version`.
 
 The test runs under `npm test` with the other node tests. It does not dispatch the workflow. This workflow is still not a required check.
 
@@ -225,3 +239,5 @@ An edit to permissions, to triggers, or to the `fetch` job's API calls requires 
 The `review` runner is `windows-latest`, which is Windows Server, not a consumer Windows 10 or Windows 11 PC. The run does not exercise SmartScreen or Defender prompts for the unsigned exe. Gate B proves install, launch, click-through, and uninstall of these exact bytes. It proves nothing further.
 
 2026-11-29: WRR-10 reads the install directory from UninstallString (electron-builder 26 does not write InstallLocation on the Uninstall entry).
+
+2026-11-29: WRR-10 matches DisplayName exactly `theClockPoker <version>` or exactly `theClockPoker`. `version` comes from `package.json` at `expected_target` and must equal the draft tag with one leading `v` stripped. WRR-8 treats HTTP 403 (`Resource not accessible by integration`) and HTTP 404 as the same trigger. The `contents: write` raise on `fetch` landed in PR #22 (`b728201`).
