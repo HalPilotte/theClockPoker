@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
 import Database from 'better-sqlite3';
@@ -89,11 +89,14 @@ test('a sidecar that cannot be copied does not leave a schema temp dir', () => {
   db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run('001_init.sql', '2026-11-28T00:00:00.000Z');
   db.close();
   mkdirSync(join(dir, 'clock.db-wal'));
-  const before = schemaTempDirs();
   try {
-    assert.throws(() => assertSchemaNotNewer(file, dir));
-    const added = [...schemaTempDirs()].filter((name) => !before.has(name));
-    assert.deepEqual(added, []);
+    withPrivateTempDir((privateTmp) => {
+      assert.throws(() => assertSchemaNotNewer(file, dir));
+      assert.deepEqual(
+        readdirSync(privateTmp).filter((name) => name.startsWith('theclockpoker-schema-')),
+        [],
+      );
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -110,11 +113,16 @@ test('a schema temp dir created concurrently in the shared temp dir is not a lef
   mkdirSync(join(dir, 'clock.db-wal'));
   try {
     await withSchemaDirCreator(sharedTmp, (create) => {
-      const before = schemaTempDirs();
-      create();
-      assert.throws(() => assertSchemaNotNewer(file, dir));
-      const added = [...schemaTempDirs()].filter((name) => !before.has(name));
-      assert.deepEqual(added, []);
+      withPrivateTempDir((privateTmp) => {
+        const created = create();
+        assert.equal(dirname(created), sharedTmp);
+        assert.ok(basename(created).startsWith('theclockpoker-schema-'));
+        assert.throws(() => assertSchemaNotNewer(file, dir));
+        assert.deepEqual(
+          readdirSync(privateTmp).filter((name) => name.startsWith('theclockpoker-schema-')),
+          [],
+        );
+      });
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -210,6 +218,20 @@ async function withSchemaDirCreator(sharedTmp: string, run: (create: () => strin
     await worker.terminate();
     port1.close();
     if (created !== undefined) rmSync(created, { recursive: true, force: true });
+  }
+}
+
+function withPrivateTempDir(run: (privateTmp: string) => void): void {
+  const privateTmp = mkdtempSync(join(tmpdir(), 'theclockpoker-tmpdir-'));
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = privateTmp;
+  try {
+    assert.equal(tmpdir(), privateTmp);
+    run(privateTmp);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    rmSync(privateTmp, { recursive: true, force: true });
   }
 }
 
