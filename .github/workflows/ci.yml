@@ -1,0 +1,95 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: test-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run build
+      - run: node -e "const Database = require('better-sqlite3'); const db = new Database(':memory:'); db.close();"
+      - name: Export the app icon and confirm the bytes
+        run: |
+          node scripts/export-app-icon.mjs
+          git diff --exit-code -- build/icon.png build/icon.icns build/icon.ico public/icon-192.png public/icon-512.png public/apple-touch-icon.png docs/assets/icon-preview.png
+      - name: Verify cloudflared 2026.11.2 digests
+        run: node scripts/fetch-cloudflared.mjs --all --out-dir "$RUNNER_TEMP/cloudflared"
+      - run: npm test
+  macos:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 15
+    concurrency:
+      group: macos-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Hide compilers
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-cc/bin"
+          for cmd in make g++ gcc clang c++ cc; do
+            printf '#!/bin/sh\necho "%s should not run" >&2\nexit 1\n' "$cmd" > "$RUNNER_TEMP/no-cc/bin/$cmd"
+            chmod +x "$RUNNER_TEMP/no-cc/bin/$cmd"
+          done
+          echo "$RUNNER_TEMP/no-cc/bin" >> "$GITHUB_PATH"
+      - name: Documented install
+        run: npm install --ignore-scripts
+      - name: better-sqlite3 loads
+        run: node -e "const Database = require('better-sqlite3'); const db = new Database(':memory:'); db.close(); console.log('better-sqlite3 ok');"
+      - run: npm run lint
+      - run: npm run build
+      - name: Export the app icon and confirm the bytes
+        run: |
+          node scripts/export-app-icon.mjs
+          git diff --exit-code -- build/icon.png build/icon.icns build/icon.ico public/icon-192.png public/icon-512.png public/apple-touch-icon.png docs/assets/icon-preview.png
+      - name: Verify downloaded cloudflared codesign
+        run: |
+          set -euo pipefail
+          machine=$(uname -m)
+          if [ "$machine" = "arm64" ]; then
+            arch=darwin-arm64
+          else
+            arch=darwin-x64
+          fi
+          node scripts/fetch-cloudflared.mjs --arch "$arch" --out "$RUNNER_TEMP/cloudflared"
+          BIN="$RUNNER_TEMP/cloudflared" node --input-type=module -e '
+            import { codesignAccepts, defaultCodesign } from "./dist/src/desktop/cloudflared-supervisor.js";
+            const bin = process.env.BIN;
+            const verify = defaultCodesign(["--verify", "--strict", bin]);
+            if (verify.code !== 0) {
+              console.error(verify.stdout);
+              console.error(verify.stderr);
+              process.exit(1);
+            }
+            const info = defaultCodesign(["-dv", "--verbose=4", bin]);
+            const text = `${info.stdout}\n${info.stderr}`;
+            if (!codesignAccepts(text)) {
+              console.error(text);
+              process.exit(1);
+            }
+            console.log("codesign verifier accepted darwin cloudflared");
+          '
+      - run: npm test

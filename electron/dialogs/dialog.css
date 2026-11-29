@@ -1,0 +1,101 @@
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--white);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+body { padding: 28px 28px 32px; }
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--gold-light);
+}
+
+p { margin: 0; }
+
+.hint { color: var(--steel); margin-bottom: 8px; }
+
+label {
+  display: block;
+  margin-top: 16px;
+  color: var(--steel);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+input[type="password"],
+input[type="text"] {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--white);
+  font: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+input:focus {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 18px;
+  color: var(--white);
+  font-size: 16px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.check input { margin-top: 4px; }
+
+button {
+  display: block;
+  width: 100%;
+  margin-top: 18px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--gold);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button.secondary {
+  background: transparent;
+  color: var(--white);
+  border: 1px solid var(--divider);
+}
+
+button:focus { outline: 2px solid var(--gold-light); outline-offset: 2px; }
+
+.note, .warn {
+  margin-top: 16px;
+  min-height: 1.3em;
+  color: var(--gold-light);
+}
+
+.warn:not(:empty) {
+  padding: 12px 14px;
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+}

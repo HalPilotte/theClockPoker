@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html class="control-lock" lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="High Hand">
+  <meta name="theme-color" content="#1C242D">
+  <title>High Hand Control</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="control-lock">
+  <main class="control-fit">
+    <p id="tunnel-badge" class="alert" hidden></p>
+    <p id="tunnel-warning" class="alert" hidden></p>
+    <div class="control-bar">
+      <a class="button" href="/control/history">History</a>
+      <a class="button" href="/setup">Setup</a>
+    </div>
+    <section id="pin-panel" hidden>
+      <p>Enter the staff PIN to use this phone.</p>
+      <form id="pin-form">
+        <label class="field">PIN
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" minlength="4" maxlength="12" pattern="[0-9]*">
+        </label>
+        <button class="button gold" type="submit">Unlock</button>
+      </form>
+      <p class="alert" id="pin-error"></p>
+    </section>
+    <section id="app" class="control-stack" hidden>
+      <section class="hand-panel">
+        <p class="panel-label">Hand</p>
+        <div class="slots" id="slots"></div>
+      </section>
+      <p id="live-now">On the TV: no hand yet</p>
+      <section class="keypad-panel">
+        <p class="panel-label">Tap to add</p>
+        <div class="ranks" id="ranks"></div>
+      </section>
+      <label class="field">Table number
+        <input id="table" inputmode="numeric" autocomplete="off" maxlength="4">
+      </label>
+      <div class="actions">
+        <button class="button gold" id="confirm" type="button" disabled>Confirm</button>
+        <button class="button" id="clear" type="button">Clear</button>
+        <button class="button" id="undo" type="button">Undo</button>
+      </div>
+      <p class="alert" id="error"></p>
+    </section>
+  </main>
+  <script type="module" src="/control.js"></script>
+</body>
+</html>

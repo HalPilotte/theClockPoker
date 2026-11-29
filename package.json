@@ -1,0 +1,47 @@
+{
+  "name": "theclockpoker-high-hand-clock",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "dist/src/desktop/main.js",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-static.mjs",
+    "start": "npm run build && node dist/src/server.js --lan",
+    "start:local": "npm run build && node dist/src/server.js",
+    "lint": "tsc --noEmit --pretty false",
+    "typecheck": "tsc --noEmit --pretty false",
+    "test": "npm run build && node --test --test-timeout=60000 --test-reporter=spec dist/test/*.test.js",
+    "electron": "electron .",
+    "electron:dev": "npm run build && electron .",
+    "smoke:electron": "electron scripts/electron-sqlite-smoke.cjs",
+    "pack:dir": "node scripts/pack-dir.mjs",
+    "smoke:packaged": "node scripts/packaged-smoke.mjs",
+    "release:check": "node scripts/release-preflight.mjs",
+    "export:icon": "node scripts/export-app-icon.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "fastify": "^5.12.8",
+    "koffi": "^3.3.8",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@electron/fuses": "1.8.0",
+    "@electron/notarize": "2.5.0",
+    "@electron/rebuild": "^4.2.1",
+    "@resvg/resvg-js": "2.6.2",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.10",
+    "@types/qrcode": "^1.5.6",
+    "electron": "^45.5.0",
+    "electron-builder": "26.18.1",
+    "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "minimatch@>=7.0.0 <11.0.1": "11.0.9"
+  }
+}

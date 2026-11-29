@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <circle cx="512" cy="512" r="460.8" fill="none" stroke="#F4F7FA" stroke-width="25.6"/>
+  <circle cx="512" cy="512" r="448" fill="#12161B"/>
+  <g fill="#E0A24A">
+    <rect x="362" y="64" width="300" height="128" rx="48" transform="rotate(0 512 512)"/>
+    <rect x="362" y="64" width="300" height="128" rx="48" transform="rotate(90 512 512)"/>
+    <rect x="362" y="64" width="300" height="128" rx="48" transform="rotate(180 512 512)"/>
+    <rect x="362" y="64" width="300" height="128" rx="48" transform="rotate(270 512 512)"/>
+  </g>
+  <circle cx="512" cy="512" r="256" fill="#F4F7FA"/>
+  <g fill="#12161B">
+    <rect x="448" y="292" width="128" height="284" rx="64"/>
+    <rect x="448" y="448" width="268" height="128" rx="64"/>
+  </g>
+</svg>

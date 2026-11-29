@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Staff PIN</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <main class="page">
+    <section id="pin-panel">
+      <p>Enter the staff PIN to use this phone.</p>
+      <form id="pin-form">
+        <label class="field">PIN
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" minlength="4" maxlength="12" pattern="[0-9]*">
+        </label>
+        <button class="button gold" type="submit">Unlock</button>
+      </form>
+      <p class="alert" id="pin-error"></p>
+    </section>
+    <section id="app" hidden></section>
+  </main>
+  <script type="module" src="/pin-prompt.js"></script>
+</body>
+</html>

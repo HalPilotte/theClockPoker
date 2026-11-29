@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>High Hand Setup</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <main class="page">
+    <div class="row">
+      <h1>Setup</h1>
+      <a class="button" href="/control">Control</a>
+    </div>
+    <section id="pin-panel" hidden>
+      <p>Enter the staff PIN.</p>
+      <form id="pin-form">
+        <label class="field">PIN
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" minlength="4" maxlength="12">
+        </label>
+        <button class="button gold" type="submit">Unlock</button>
+      </form>
+      <p class="alert" id="pin-error"></p>
+    </section>
+    <section id="app" hidden>
+      <h2>Sound</h2>
+      <label class="check"><input id="sound" type="checkbox"> Sound on</label>
+      <button class="button" id="test-sound" type="button">Test sound</button>
+      <p class="muted">Test sound plays on the TV display. Turn the volume up and tap the display once so the browser allows audio. The bell plays only when sound is on.</p>
+      <h2>Display logos</h2>
+      <p class="muted">Optional corner logos for the TV. PNG, JPEG, or WebP, up to 512 KiB and 2048 by 2048. Leave a corner blank to show no logo.</p>
+      <div class="logo-setup" id="logo-setup-top-left">
+        <h3>Top left</h3>
+        <img id="logo-top-left-preview" alt="" hidden>
+        <div class="actions">
+          <input id="logo-top-left-file" type="file" accept="image/png,image/jpeg,image/webp">
+          <button class="button" id="logo-top-left-upload" type="button">Upload</button>
+          <button class="button" id="logo-top-left-clear" type="button">Clear</button>
+        </div>
+      </div>
+      <div class="logo-setup" id="logo-setup-top-right">
+        <h3>Top right</h3>
+        <img id="logo-top-right-preview" alt="" hidden>
+        <div class="actions">
+          <input id="logo-top-right-file" type="file" accept="image/png,image/jpeg,image/webp">
+          <button class="button" id="logo-top-right-upload" type="button">Upload</button>
+          <button class="button" id="logo-top-right-clear" type="button">Clear</button>
+        </div>
+      </div>
+      <p class="alert" id="logo-error"></p>
+      <h2>Sessions</h2>
+      <p class="muted">Payout amounts are placeholders. Edit them here. Sessions run every day and must stay on the same calendar day.</p>
+      <form id="form">
+        <label class="field">Name <input id="name" maxlength="60" required></label>
+        <label class="field">Start <input id="start" type="time" required></label>
+        <label class="field">End <input id="end" type="time" required></label>
+        <label class="field">Interval (minutes) <input id="interval" type="number" min="1" max="240" step="1" required></label>
+        <label class="field">Payout ($) <input id="payout" type="number" min="0" step="1" required></label>
+        <div class="actions">
+          <button class="button gold" type="submit">Save session</button>
+          <button class="button" id="cancel" type="button">Cancel edit</button>
+        </div>
+      </form>
+      <p class="alert" id="error"></p>
+      <div id="list"></div>
+    </section>
+  </main>
+  <script type="module" src="/setup.js"></script>
+</body>
+</html>

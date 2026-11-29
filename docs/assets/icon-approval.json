@@ -1,0 +1,18 @@
+{
+  "status": "approved",
+  "decided": "2026-11-28",
+  "approvedBy": "maintainer",
+  "approvedAt": "2026-11-28T00:00:00Z",
+  "channel": "maintainer",
+  "quote": "Icon record accepted.",
+  "sha256": {
+    "docs/assets/icon-preview.png": "88640bd49feef7b34185f74c231028293b8f7bc7eedd2fa4155dbc1ef80ce0e4",
+    "build/icon-source.svg": "0fba19904b1b85372c767395a5c3e122ea64e747fd7a1d09d004d51c5277e531",
+    "build/icon.png": "077bf1eda97f6faf6442da41d79a488a4e41e7bf32bbf021d5af717712d5a606",
+    "build/icon.icns": "c9fcb2c453b6c8ce9aab9337722248f6781a52536628e4c0862f1ff917034779",
+    "build/icon.ico": "5d4c0e0e98928a142a011e8be8d2e444b4f51787b6d57b335df6d1371af591c2",
+    "public/icon-192.png": "a7a9ed3ac7c65867dd23cb6beef6a6375aacd80368a7d0f8b3d0dde6e1c6abd1",
+    "public/icon-512.png": "6411134ed58d27a8aaf0ad6f84b7f1c0f75418e81636fc694adac3372182024d",
+    "public/apple-touch-icon.png": "0c5a98ec8bec0948842081fa09167725049b4daa55dbf81c1895d480274b9c27"
+  }
+}

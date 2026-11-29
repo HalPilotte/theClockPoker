@@ -1,0 +1,107 @@
+# Releasing a public version
+
+How a version of theClockPoker becomes a public download. The decision is [ADR 0001](../adr/0001-public-distribution.md).
+
+This page is for the person who cuts the release. A floor shift does not use it.
+
+No secret value belongs in this file, in the repo, in a pull request, in an issue, or in a chat. The names below are names. Placeholders such as `<VERSION>` are the version from `package.json`. They are not a credential.
+
+## Secrets
+
+The maintainer sets these on https://github.com/HalPilotte/theClockPoker, in the Actions environment named `release`.
+
+| Secret name | What it holds |
+| --- | --- |
+| `CSC_LINK` | Base64 of the Developer ID Application `.p12` |
+| `CSC_KEY_PASSWORD` | The `.p12` password |
+| `APPLE_API_KEY_P8_B64` | Base64 of the App Store Connect API `.p8` |
+| `APPLE_API_KEY_ID` | The Key ID |
+| `APPLE_API_ISSUER` | The Issuer ID |
+
+There is no secret named `APPLE_API_KEY`. The workflow decodes `APPLE_API_KEY_P8_B64` to a temporary file and points the environment variable `APPLE_API_KEY` at that path. The publish job uses `GITHUB_TOKEN` with `contents: write`, scoped to that job only. The Windows job does not use the `release` environment and does not receive any of these secrets.
+
+If a log prints a token, a `.p8`, or a certificate password, rotate the credential. Record the timestamp and the job URL. Do not paste the log line that contains the value.
+
+## Dry run
+
+1. Read `version` in `package.json`. That is `<VERSION>`. The public tag will be `v<VERSION>` on this repository.
+2. Dispatch `.github/workflows/release.yml` with `targets` set to `all`, unless one platform was named for a draft. `win` builds the unsigned exe only. `mac` builds the two DMGs only. A draft may be partial. A release you intend to publish is `all`.
+3. Wait until the pack jobs and the checksum job are green. The Windows job stays outside the `release` environment. A maintainer approves the `release` environment deployment before the macOS jobs run. While that deployment is waiting, its release status stays pending.
+4. Dispatch the publish workflow with the version input set to `<VERSION>` and publishing left off. It creates a draft on this repository and uploads the artifacts that ran: the versioned names, the fixed names for those artifacts, and `SHA256SUMS`.
+5. Stop. The GitHub Release status stays `draft`. `releases/latest` does not move.
+
+Fixed names, uploaded next to the versioned files `theClockPoker-<VERSION>-arm64.dmg`, `theClockPoker-<VERSION>-x64.dmg`, and `theClockPoker-<VERSION>-x64.exe`:
+
+- `theClockPoker-mac-arm64.dmg`
+- `theClockPoker-mac-x64.dmg`
+- `theClockPoker-windows-x64.exe`
+- `SHA256SUMS`
+
+`SHA256SUMS` lists only the names that were uploaded. The two names for one binary share a digest. The line format is `sha256sum`: 64 hex characters, two spaces, the file name.
+
+## Review
+
+A maintainer reviews the draft for `<VERSION>` before anyone publishes it. The review covers the draft's assets, the checksum file, the unsigned Windows exe, and the notarized Mac apps. The icon record for that release has `status` `approved` and records `approvedBy`.
+
+A review for a different version does not cover `<VERSION>`. A commit comment is not that review, and it is not the environment deployment.
+
+## Publish
+
+1. Confirm the dry-run draft for `<VERSION>` contains all four fixed names. If a name is missing, do not publish. Build the missing target into that draft, or cut a new version.
+2. Confirm the icon record `status` is `approved` and `approvedBy` names the person who accepted this version.
+3. A maintainer approves the `release` environment deployment. The release status stays `draft` until that deployment succeeds and the publish job finishes.
+4. Dispatch the publish workflow with the version input set to `<VERSION>` and publishing turned on. The job publishes the existing draft. It does not upload a replacement over an asset that is already on a published release.
+5. The tag on this repository is `v<VERSION>`. After the job, the GitHub Release status is `published`.
+6. Leave the bytes alone after this. A wrong file is a new version, draft first, with a new go.
+
+`publish: null` stays in the app. Users re-download. This runbook does not turn on auto-update.
+
+The landing page source lives in `site/`. Publishing a GitHub release does not deploy that page. Deploying the page is a separate maintainer go. When the page is deployed, it shows `<VERSION>` and links to `https://github.com/HalPilotte/theClockPoker/releases/latest/download/<fixed-name>`.
+
+## Verification
+
+Download the four fixed links. They are the paths under `https://github.com/HalPilotte/theClockPoker/releases/latest/download/` plus the file name.
+
+On a Mac:
+
+```sh
+shasum -a 256 -c SHA256SUMS
+```
+
+Then open the disk that matches the Mac. Gatekeeper should accept the app on a normal open. If macOS says the developer cannot be verified, do not use Open Anyway, and do not disable Gatekeeper. The release failed. Leave the draft unpublished if you have not published it yet, or roll it off `latest` if you have.
+
+On Windows, in PowerShell, from the folder that holds the exe and `SHA256SUMS`:
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\theClockPoker-windows-x64.exe
+```
+
+Compare the digest to the line for that file name. `Get-FileHash` prints uppercase hex. The file may be lowercase. Ignore case. If they differ, delete the exe and do not continue.
+
+SmartScreen will warn. That warning is expected, because the exe is unsigned. Choose More info, then Run anyway. Do not turn SmartScreen off for the PC.
+
+## Rollback
+
+Do this when a published version is bad. Do not replace a file on that release.
+
+1. On `HalPilotte/theClockPoker`, mark the bad release as a pre-release, or drop it as the latest release, so `releases/latest` resolves to the previous good version. The GitHub Release status of the bad version is no longer the latest.
+2. Leave the bad release's assets as they were uploaded. A fix is a new version.
+
+Someone who already installed the bad build rolls their data back the same way:
+
+1. Quit theClockPoker.
+2. Restore the copy of the data folder taken before the upgrade. Replace the whole folder. Do not delete rows from `schema_migrations`.
+3. Install the older version.
+
+Migrations are forward-only. Every opener that runs migrations (desktop and CLI) refuses a database that contains a migration name it does not know. The check runs before `migrate()`. It creates or changes no file in the data folder. Any temp copy lives outside that folder and is removed before the check returns. The restored backup is how that computer opens again.
+
+## Back up the data folder before every upgrade
+
+Quit the app first, so the database, its WAL file, and its shm file are still. Copy the whole folder, not only `theclockpoker.sqlite`. The folder also holds `config.json`, the tunnel token if this room set one, branding, and `backups/`.
+
+| OS | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/theClockPoker` |
+| Windows | `%LOCALAPPDATA%\theClockPoker` |
+
+Keep the copy until the new version has run a session you would hate to lose. The app's own file under `backups/` is the copy it takes before a schema migration. It is not a substitute for this folder copy. Do this before every upgrade, including an upgrade that does not change the schema.

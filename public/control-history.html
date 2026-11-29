@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html class="history-lock" lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="High Hand">
+  <meta name="theme-color" content="#1C242D">
+  <title>High Hand History</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="history-lock">
+  <main class="history-fit">
+    <div class="row">
+      <a class="button gold back-control" href="/control">Back to controller</a>
+      <a class="button" href="/setup">Setup</a>
+    </div>
+    <section id="pin-panel" hidden>
+      <p>Enter the staff PIN.</p>
+      <form id="pin-form">
+        <label class="field">PIN
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" minlength="4" maxlength="12" pattern="[0-9]*">
+        </label>
+        <button class="button gold" type="submit">Unlock</button>
+      </form>
+      <p class="alert" id="pin-error"></p>
+    </section>
+    <section id="app" class="history-app" hidden>
+      <h1>Today's high hands</h1>
+      <p id="history-empty" class="muted">No paid high hands yet today.</p>
+      <div class="table-scroll">
+        <table class="history">
+          <thead><tr id="history-head"></tr></thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/control-history.js"></script>
+</body>
+</html>

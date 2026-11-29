@@ -1,0 +1,253 @@
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - name: Scan for secret values
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8_B64: ${{ secrets.APPLE_API_KEY_P8_B64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/scan-release-secrets.mjs
+      - name: Refuse to start electron-builder when a signing secret is missing
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8_B64: ${{ secrets.APPLE_API_KEY_P8_B64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/release-preflight.mjs
+      - name: Decode the App Store Connect API key
+        env:
+          APPLE_API_KEY_P8_B64: ${{ secrets.APPLE_API_KEY_P8_B64 }}
+        run: |
+          set -euo pipefail
+          key_path="${RUNNER_TEMP}/AuthKey.p8"
+          umask 077
+          printf '%s' "$APPLE_API_KEY_P8_B64" | base64 --decode > "$key_path"
+          chmod 0600 "$key_path"
+          echo "APPLE_API_KEY_PATH=${key_path}" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY=${key_path}" >> "$GITHUB_ENV"
+      - name: Resolve the Developer ID Application identity
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          identity="$(node scripts/release-identity.mjs)"
+          echo "CSC_NAME=${identity}" >> "$GITHUB_ENV"
+      - name: Fetch cloudflared
+        run: node scripts/fetch-cloudflared.mjs --arch darwin-arm64 --out build/cloudflared/cloudflared
+      - name: Pack and notarize
+        env:
+          THECLOCKPOKER_RELEASE: '1'
+          BUILD_TARGET: darwin
+          BUILD_ARCH: arm64
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ env.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          CSC_NAME: ${{ env.CSC_NAME }}
+        run: node scripts/release-mac.mjs -- --mac --arm64
+      - name: Verify theClockPoker.app
+        run: |
+          set -euo pipefail
+          dmg=$(find out -name '*.dmg' -print -quit)
+          mount_dir=$(mktemp -d)
+          cleanup() { hdiutil detach "$mount_dir" >/dev/null 2>&1 || true; rm -rf "$mount_dir"; }
+          trap cleanup EXIT
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount_dir"
+          APP="$mount_dir/theClockPoker.app"
+          test -d "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          spctl --assess --type execute --verbose "$APP"
+          xcrun stapler validate "$APP"
+          node scripts/verify-macos-details.mjs "$APP" darwin-arm64
+      - name: Packaged smoke
+        run: node scripts/packaged-smoke.mjs
+      - name: Record artifact size
+        run: node scripts/record-artifact-size.mjs out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-dmg
+          path: out/*.dmg
+          if-no-files-found: error
+      - name: Delete the App Store Connect API key
+        if: always()
+        run: |
+          if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+            rm -f "$APPLE_API_KEY_PATH"
+          fi
+
+  macos-x64:
+    runs-on: macos-15-intel
+    environment: release
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - name: Scan for secret values
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8_B64: ${{ secrets.APPLE_API_KEY_P8_B64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/scan-release-secrets.mjs
+      - name: Refuse to start electron-builder when a signing secret is missing
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8_B64: ${{ secrets.APPLE_API_KEY_P8_B64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/release-preflight.mjs
+      - name: Decode the App Store Connect API key
+        env:
+          APPLE_API_KEY_P8_B64: ${{ secrets.APPLE_API_KEY_P8_B64 }}
+        run: |
+          set -euo pipefail
+          key_path="${RUNNER_TEMP}/AuthKey.p8"
+          umask 077
+          printf '%s' "$APPLE_API_KEY_P8_B64" | base64 --decode > "$key_path"
+          chmod 0600 "$key_path"
+          echo "APPLE_API_KEY_PATH=${key_path}" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY=${key_path}" >> "$GITHUB_ENV"
+      - name: Resolve the Developer ID Application identity
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          identity="$(node scripts/release-identity.mjs)"
+          echo "CSC_NAME=${identity}" >> "$GITHUB_ENV"
+      - name: Fetch cloudflared
+        run: node scripts/fetch-cloudflared.mjs --arch darwin-x64 --out build/cloudflared/cloudflared
+      - name: Pack and notarize
+        env:
+          THECLOCKPOKER_RELEASE: '1'
+          BUILD_TARGET: darwin
+          BUILD_ARCH: x64
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ env.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          CSC_NAME: ${{ env.CSC_NAME }}
+        run: node scripts/release-mac.mjs -- --mac --x64
+      - name: Verify theClockPoker.app
+        run: |
+          set -euo pipefail
+          dmg=$(find out -name '*.dmg' -print -quit)
+          mount_dir=$(mktemp -d)
+          cleanup() { hdiutil detach "$mount_dir" >/dev/null 2>&1 || true; rm -rf "$mount_dir"; }
+          trap cleanup EXIT
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount_dir"
+          APP="$mount_dir/theClockPoker.app"
+          test -d "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          spctl --assess --type execute --verbose "$APP"
+          xcrun stapler validate "$APP"
+          node scripts/verify-macos-details.mjs "$APP" darwin-x64
+      - name: Packaged smoke
+        run: node scripts/packaged-smoke.mjs
+      - name: Record artifact size
+        run: node scripts/record-artifact-size.mjs out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64-dmg
+          path: out/*.dmg
+          if-no-files-found: error
+      - name: Delete the App Store Connect API key
+        if: always()
+        run: |
+          if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+            rm -f "$APPLE_API_KEY_PATH"
+          fi
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - name: Refuse signing material
+        run: node scripts/assert-windows-unsigned.mjs
+      - name: Fetch cloudflared
+        run: node scripts/fetch-cloudflared.mjs --arch win32-x64 --out build/cloudflared/cloudflared.exe
+      - name: Pack unsigned NSIS
+        env:
+          BUILD_TARGET: win32
+          BUILD_ARCH: x64
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: node scripts/release-win.mjs -- --win --x64
+      - name: Confirm the exe has no Authenticode signature
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path out -Filter *.exe -Recurse | Select-Object -First 1
+          $sig = Get-AuthenticodeSignature -LiteralPath $exe.FullName
+          if ($sig.Status -ne 'NotSigned') { Write-Error "expected NotSigned, got $($sig.Status)"; exit 1 }
+          Write-Output $sig.Status
+      - name: Packaged smoke
+        run: node scripts/packaged-smoke.mjs
+      - name: Record artifact size
+        run: node scripts/record-artifact-size.mjs out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: out/*.exe
+          if-no-files-found: error
+
+  checksums:
+    needs: [macos-arm64, macos-x64, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Write sha256sum checksums
+        run: node scripts/write-checksums.mjs artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS
+          path: SHA256SUMS
+          if-no-files-found: error

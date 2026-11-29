@@ -1,0 +1,44 @@
+/* Display colors. Every color in this project lives in this file. */
+
+@font-face {
+  font-family: Poppins;
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url("/fonts/poppins-latin-300-normal.woff2") format("woff2"),
+    url("/fonts/poppins-latin-300-normal.woff") format("woff");
+}
+
+@font-face {
+  font-family: Poppins;
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/poppins-latin-500-normal.woff2") format("woff2"),
+    url("/fonts/poppins-latin-500-normal.woff") format("woff");
+}
+
+@font-face {
+  font-family: Poppins;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/poppins-latin-700-normal.woff2") format("woff2"),
+    url("/fonts/poppins-latin-700-normal.woff") format("woff");
+}
+
+:root {
+  --bg: #12161B;
+  --panel: #1C242D;
+  --divider: #6E7780;
+  --white: #F4F7FA;
+  --card-rank: #172028;
+  --steel: #828B93;
+  --gold: #E0A24A;
+  --gold-light: #F0C27A;
+  --steel-soft: #D5DCE3;
+  --card-hairline: #D8DFE6;
+  --card-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --scrim: rgba(0, 0, 0, 0.45);
+  --font: Poppins, Inter, system-ui, sans-serif;
+}

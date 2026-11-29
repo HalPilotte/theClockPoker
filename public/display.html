@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>High Hand Display</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="display">
+    <header>
+      <div class="logo-badge" id="logo-top-left" data-slot="top-left"></div>
+      <div class="session-block">
+        <h1 class="session-name" id="session-name"></h1>
+      </div>
+      <div class="logo-badge" id="logo-top-right" data-slot="top-right"></div>
+    </header>
+    <section class="stage">
+      <div class="stage-top">
+        <p class="winner" id="winner" hidden>Winner</p>
+        <p class="flush-badge" id="flush" hidden>Flush</p>
+      </div>
+      <div class="hand" id="hand"></div>
+      <p class="outside-message" id="outside" hidden></p>
+      <button class="sound-unlock" id="sound-unlock" type="button">Tap to enable sound</button>
+    </section>
+    <footer>
+      <div class="footer-col">
+        <div class="footer-label">Countdown</div>
+        <div class="footer-value" id="countdown">—</div>
+      </div>
+      <div class="footer-col">
+        <div class="footer-label">Table</div>
+        <div class="footer-value" id="table">—</div>
+      </div>
+      <div class="footer-col">
+        <div class="footer-label">Payout</div>
+        <div class="footer-value" id="payout">—</div>
+      </div>
+    </footer>
+  </div>
+  <script type="module" src="/display.js"></script>
+</body>
+</html>
