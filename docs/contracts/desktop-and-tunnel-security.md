@@ -19,13 +19,31 @@ The desktop shortcut opens two loopback listeners and no other socket:
 | Local | `127.0.0.1:<localPort>` | 8080 | Controller and TV `BrowserWindow`s |
 | Tunnel | `127.0.0.1:<tunnelPort>` | 8081 | The supervised `cloudflared` process only |
 
-`<localPort>` and `<tunnelPort>` MUST differ. Ports below 1024, above 65535, and the ports 5000 and 7000 are refused before listen. Ports 20241 through 20245 are refused as well. Those are `cloudflared`'s default metrics ports.
+`<localPort>` and `<tunnelPort>` MUST differ. Ports below 1024, above 65535, and the ports 5000 and 7000 are refused before listen. Ports 20241 through 20245 are refused as well. Those are `cloudflared`'s default metrics ports. That check is `parseDesktopPort`, for environment and CLI values. Programmatic `port: 0` on `startDesktop()` is the exception in the ephemeral-local-port section. After that bind, the accepting socket's port is the assigned port.
 
 `--lan` and `LAN=1` are the only switches that open a third listener, `0.0.0.0:<lanPort>`, default 8082. The packaged shortcut MUST NOT pass either. A value of `LAN` other than `1` leaves the LAN listener closed. The flag MUST NOT be read from SQLite, from `settings`, or from `config.json`. The LAN listener is its own class. It is not the local class and not the tunnel class. Its host allowlist is `localhost`, `127.0.0.1`, the machine hostname, and each non-internal IPv4 address, each with `:<lanPort>`, and the matching `http://` origins. This contract's tunnel rules do not apply to it, and its sessions are not valid on the other two listeners.
 
 `cloudflared` is a client of `127.0.0.1:<tunnelPort>` only. Pointing it at `<localPort>` is a misconfiguration. The app MUST NOT do it.
 
 SEC-1 covers this.
+
+## Ephemeral local port
+
+`startDesktop()` MAY accept `port: 0` for the local listener when the caller passes it in code, for a test or for embedding. The value is not read from the environment, from `config.json`, from `settings`, or from argv.
+
+When `port` is `0`, `startDesktop()` binds the local listener once, on `127.0.0.1`, with port `0`. It reads the assigned port from `server.address().port`. It derives every URL from that assigned port: the controller URL, the content-window loads, and the status that reports the local port. The local host allowlist and the local origin allowlist use that same assigned port. The handle's `localPort` is the assigned port. Each of those values is the assigned port.
+
+The call does not bind a second time to find a free port. The tunnel port and the LAN port still come from `resolveDesktopPorts`. Each of those ports is the port `parseDesktopPort` chose. The assigned local port MUST differ from both. If `server.address()` does not report an integer port, or reports `0`, or reports the tunnel port or the LAN port, `startDesktop()` closes the listeners and fails.
+
+`port` MAY be omitted. Omitted, the local port is the one `parseDesktopPort` already chooses. The only programmatic value this section accepts is `0`. Any other `port` value is refused before listen.
+
+User-facing config, environment variables, and CLI parsing stay on `parseDesktopPort`. The accepted range stays 1024 through 65535. `parseDesktopPort` rejects `0`. `THECLOCKPOKER_LOCAL_PORT=0` is refused before listen. The refusals for 5000, 7000, and 20241 through 20245 stay.
+
+An ephemeral local port is not allowed while the tunnel is enabled. The tunnel is enabled when a tunnel token is configured. `port: 0` in that case is refused before listen, and the call leaves no listening socket.
+
+A test that calls `startDesktop()` and needs a free local port MUST pass `port: 0`. It MUST NOT probe: listen, read a port, close, and pass that port in. A test that asserts a refused or colliding configured port still passes that port through the environment. A test that enables the tunnel does the same, because `port: 0` is refused while the tunnel is enabled. A packaged process has no `port` argument. The packaged harness and the packaged smoke still pass environment ports through `parseDesktopPort`, which rejects `0`.
+
+SEC-19 covers this.
 
 ## Host allowlist, per listener
 
@@ -197,18 +215,18 @@ Permission and navigation, on `session.defaultSession` and on every window:
 - `setPermissionRequestHandler` calls its callback with `false` for every permission.
 - `setPermissionCheckHandler` returns `false` for every permission.
 - `will-attach-webview` prevents the default. No `<webview>` attaches.
-- `setWindowOpenHandler` denies every popup.
-- `will-navigate`, `will-redirect`, and `will-frame-navigate` cancel the event unless the target passes the origin check below.
+- `setWindowOpenHandler` denies every popup. A dialog window is the exception in the dialog-protocol section: it allows `window.open` only when the target is that dialog's allowlisted URL, and it denies every other target.
+- `will-navigate`, `will-redirect`, and `will-frame-navigate` cancel the event unless the target passes the origin check below. Dialog windows use the allowlisted URL in the dialog-protocol section instead of that origin check.
 
 The origin check parses with `new URL`. It compares `parsed.origin` to the single origin that window is allowed to load. A throw from the parser is a denial. The check MUST NOT be `String.startsWith` or any other prefix test. `http://127.0.0.1:8080.evil.example` and `http://127.0.0.1:8080@evil.example` fail.
 
 Content windows and dialog windows do not share a preload.
 
-The Controller and TV windows load `http://127.0.0.1:<localPort>/...`. Their allowed origin is that origin. Their preloads MUST NOT expose `pin:set`, `pin:reset`, `tunnel:set`, `tunnel:clear`, `display:setPublicBypass`, or any other write. The Controller preload may expose one read, `getTunnelStatus`, returning `{ remote: "up" | "down" }` and nothing else. The TV preload exports no IPC methods. Every preload that exposes a bridge does so as `theclockpoker` (`contextBridge.exposeInMainWorld`). The retired bridge name is not exposed. Open, move, and fullscreen for the TV are main-process menu clicks, not page IPC.
+The Controller and TV windows load `http://127.0.0.1:<localPort>/...`. Their allowed origin is that origin. Their preloads MUST NOT expose `pin:set`, `pin:reset`, `tunnel:set`, `tunnel:clear`, `display:setPublicBypass`, or any other write. The Controller preload may expose one read, `getTunnelStatus`, returning `{ remote: "up" | "down" }`, and the Setup control in the dialog-protocol section that opens the PIN dialog. That call takes no arguments and returns nothing. The preload exposes nothing else. The main-process handler for that call is in the dialog-protocol section: it checks the controller window id, it runs only when no staff PIN is set, and a second call focuses the open PIN dialog. The TV preload exports no IPC methods. Every preload that exposes a bridge does so as `theclockpoker` (`contextBridge.exposeInMainWorld`). The retired bridge name is not exposed. Open, move, and fullscreen for the TV are main-process menu clicks, not page IPC.
 
-PIN setup, lock-reset confirmation, and tunnel configuration are separate modal windows. Each calls `loadFile` on a path inside the app asar. None of them loads `http://127.0.0.1` or any other `http:` URL. Their allowed navigation set is empty: every `will-navigate` and `will-redirect` cancels. Each dialog has its own preload, and that preload exposes only the channels that dialog needs.
+PIN setup, lock-reset confirmation, and tunnel configuration are separate modal windows. Each loads its allowlisted `clockdialog://app/` URL from the dialog-protocol section. None of them calls `loadFile`. None of them loads `http://127.0.0.1`, any other `http:` or `https:` URL, or a `file:` URL. A dialog denies navigation and `window.open` away from its own allowlisted URL. The content-window origin check in this section is not that dialog check: the three dialogs share an origin, and the allowlist is one full URL. Each dialog has its own preload, and that preload exposes only the channels that dialog needs.
 
-The main process keeps the `BrowserWindow.id` of each open dialog and deletes it on close. A handler for `pin:set`, `pin:reset`, `tunnel:set`, `tunnel:clear`, or `display:setPublicBypass` MUST ignore the call unless `BrowserWindow.fromWebContents(event.sender)?.id` equals the id recorded for that dialog. URL, prefix, and `event.senderFrame.url` are not the check. A missing window returns no write.
+The main process keeps the `BrowserWindow.id` of each open dialog and deletes it on close. A handler for `pin:set`, `pin:reset`, `tunnel:set`, `tunnel:clear`, or `display:setPublicBypass` MUST ignore the call unless `BrowserWindow.fromWebContents(event.sender)?.id` equals the id recorded for that dialog. URL, prefix, and `event.senderFrame.url` are not the check. A missing window returns no write. The open-PIN-dialog handler uses that same id expression, compared to the controller window that hosts Setup. Its other rules are in the dialog-protocol section.
 
 `pin:set` accepts two strings (entry and confirm). It writes `<dataDir>/config.json` only when both match and the PIN shape is 4 to 12 ASCII digits (`/^\d{4,12}$/`). `pin:set` rejects a trivial PIN with `{ ok: false, error: "invalid_pin" }` and writes nothing. A trivial PIN is all-identical digits (`/^(\d)\1+$/`, such as `0000`, `1111`, or `000000`) or a value that is or contains a strictly ascending or descending consecutive-digit run of length 4 or more (such as `0123`, `1234`, `6789`, `9876`, `3210`, `012345`, or `123456`). The denylist applies only to `pin:set`. Login does not apply it, so a PIN already stored is accepted when the hash matches. The lockout ladder is unchanged. The write is `open(tmp, 'wx', 0o600)`, then the bytes, then fsync, then rename. On Windows the restrictive ACL (inheritance off, current user and Administrators, no Everyone and no Users) is applied to the temp file before the hash bytes are written. An ACL failure writes no hash. The handler then replaces the in-memory hash and clears every session. The reply is `{ ok: true }` or `{ ok: false, error: "invalid_pin" | "mismatch" | "io" | "forbidden" }`. The reply MUST NOT contain the PIN or the hash.
 
@@ -235,6 +253,98 @@ After pack, and before code signing, the Electron fuses MUST be set to:
 Flipping a fuse after signing invalidates the signature. SEC-11 reads the packaged binary and compares each fuse.
 
 SEC-11 and SEC-12 cover this.
+
+## Dialog protocol (`clockdialog:`)
+
+The PIN, Reset, and Tunnel dialogs are served on the privileged scheme `clockdialog:`. `GrantFileProtocolExtraPrivileges` is disabled, so `file://` cannot read files inside `app.asar`. That is why those three dialogs rendered blank in the 0.1.0 build. The fuse stays disabled. This scheme is how a dialog reads its document, its script, and its stylesheets from inside the asar.
+
+Two alternatives are rejected.
+
+| Alternative | Why it is rejected |
+| --- | --- |
+| Serve the dialogs from the http controller origin | That origin is reachable through the tunnel and the LAN, and these pages carry a privileged preload. |
+| `asarUnpack` the dialog files | The files sit outside asar integrity, where they can be tampered with. |
+
+1. The scheme is registered with `protocol.registerSchemesAsPrivileged` before the `ready` event, and before `app.whenReady()` runs the window setup. The privileges object is exactly `{ standard: true, secure: true }`. `bypassCSP`, `corsEnabled`, `supportFetchAPI`, `allowServiceWorkers`, `stream`, and `codeCache` are not set.
+
+2. The only host is `app`. Documents load from `clockdialog://app/`. The handler accepts GET only. `protocol.handle` on this standard scheme receives a URL Chromium has already canonicalized. Dot segments are resolved, including a `%2e` dot segment, and `\` has already become `/`. The handler looks up only the canonical `new URL(request.url).pathname`, as an exact key in the static map below. It does not read the raw request string, and it does not undo that canonicalization. Each map value is a hard-coded path under `app.getAppPath()`. The handler MUST NOT call `path.join`, `path.resolve`, or `path.normalize` with any string taken from the request. A literal map value joined to `app.getAppPath()` is the path. The pathname is a lookup key, not a path segment.
+
+| Pathname | Path under `app.getAppPath()` | `Content-Type` |
+| --- | --- | --- |
+| `/pin.html` | `electron/dialogs/pin.html` | `text/html; charset=utf-8` |
+| `/reset.html` | `electron/dialogs/reset.html` | `text/html; charset=utf-8` |
+| `/tunnel.html` | `electron/dialogs/tunnel.html` | `text/html; charset=utf-8` |
+| `/pin.js` | `electron/dialogs/pin.js` | `text/javascript; charset=utf-8` |
+| `/reset.js` | `electron/dialogs/reset.js` | `text/javascript; charset=utf-8` |
+| `/tunnel.js` | `electron/dialogs/tunnel.js` | `text/javascript; charset=utf-8` |
+| `/dialog.css` | `electron/dialogs/dialog.css` | `text/css; charset=utf-8` |
+| `/theme.css` | `dist/public/theme.css` | `text/css; charset=utf-8` |
+
+The dialog documents MUST reference those pathnames. `../../public/theme.css` is not a key. A map hit returns 200 and the file bytes. The main process reads the mapped file. The renderer does not use `file://`.
+
+Security is the exact map. A canonical pathname that is not one of those eight keys is a 404. A pathname that is a key is still a 404 when the host, method, query, or fragment rule below fails. A traversal that canonicalizes onto a key, and passes those rules, returns that key's file, which is inside the map, and returns no other file.
+
+The handler returns 404 with an empty body, and reads no file, when any of these is true of the canonical URL:
+
+- The pathname is not an exact key.
+- The pathname still contains `%` or `\`.
+- The host is not `app`.
+- The method is not GET.
+- The query is non-empty.
+- The lookup uses a fragment. A fragment is not a key and MUST NOT choose a file.
+
+A query or a fragment MUST NOT be written into the filesystem path.
+
+These are the results for URLs as Chromium delivers them to the handler:
+
+| Request Chromium canonicalizes | Arrives as | Handler |
+| --- | --- | --- |
+| `clockdialog://app/pin.html/../reset.html` | pathname `/reset.html` | 200, the reset document. Inside the map. Not a 404. |
+| `clockdialog://app/%2e%2e/pin.html` | pathname `/pin.html` | 200, the PIN document. Inside the map. Not a 404. |
+| `clockdialog://app/pin.html\../reset.html` | `\` became `/`, then `..` resolved, pathname `/reset.html` | 200, the reset document. Inside the map. Not a 404. |
+| `clockdialog://App/pin.html` | host lowercased to `app`, pathname `/pin.html` | 200, the PIN document. |
+| `clockdialog://localhost/pin.html` | host `localhost` | 404, empty body. |
+| `POST` `clockdialog://app/pin.html` | method is not GET | 404, empty body. |
+| `clockdialog://app/nope.html` | pathname `/nope.html` | 404, empty body. |
+| `clockdialog://app/pin%2ehtml` | pathname `/pin%2ehtml`, which still contains `%` | 404, empty body. |
+| `clockdialog://app/pin.html?x=1` | non-empty query | 404, empty body. |
+
+The pure lookup function is what the handler calls with the URL it was given. Unit tests of that function pass it raw strings and assert its return value. Those tests are unit tests of the function. They are not proof of the URL Chromium puts on `request.url`. `new URL` on a raw `clockdialog:` string resolves `..` and `%2e%2e`, and it does not treat the scheme as special, so a raw `\` stays in the pathname:
+
+| Raw string passed to the pure lookup function | Result of that function |
+| --- | --- |
+| `clockdialog://app/pin.html/../reset.html` | key `/reset.html`, the reset file |
+| `clockdialog://app/%2e%2e/pin.html` | key `/pin.html`, the PIN file |
+| `clockdialog://app/pin.html\../reset.html` | pathname still contains `\`, 404, empty body |
+| `clockdialog://app/%5creset.html` | pathname still contains `%`, 404, empty body |
+| `clockdialog://app/pin.html#note` | fragment-driven lookup, 404, empty body |
+
+3. Every response, including that 404, sends an explicit `Content-Type`, `X-Content-Type-Options: nosniff`, and the CSP string from the response-headers section as `Content-Security-Policy`. The 404 `Content-Type` is `text/plain; charset=utf-8` and the body is empty. The dialog documents keep that same CSP as a meta tag. Loosening the CSP, including a hash exception, is a new ruling in this contract. It is not a code comment.
+
+4. The handler is `protocol.handle('clockdialog', handler)` on the dialog windows' session only. That session is not `session.defaultSession`. The call is not made on `session.defaultSession`. The dialog session is `session.fromPartition` with a partition name that has no `persist:` prefix. The partition is in memory. It writes no cookies, cache, or other session data to disk. The controller window, the display window, and the history window do not use the dialog session. A page in those windows, and any `http:` origin or other remote origin, MUST NOT be able to navigate to, frame, fetch, or `window.open` a `clockdialog:` URL.
+
+Before the first dialog loads, the dialog session's `setPermissionRequestHandler` calls its callback with `false` for every permission, and its `setPermissionCheckHandler` returns `false` for every permission, the same as `session.defaultSession`. `will-attach-webview` on that session's contents prevents the default, and that denial is in place before the first dialog loads.
+
+`setWindowOpenHandler` and the full-URL navigation allowlist apply on each dialog window. Each dialog's allowlisted URL is the one document it loads: `clockdialog://app/pin.html`, `clockdialog://app/reset.html`, or `clockdialog://app/tunnel.html`. The window loads that URL. Navigation and `window.open` to that exact URL are allowed. Every other target is denied. The check parses with `new URL` and compares the full URL, not `parsed.origin` alone. A throw from the parser is a denial. A document navigation from the PIN dialog to `clockdialog://app/reset.html` is denied, including when the browser URL was `clockdialog://app/pin.html/../reset.html` and the handler would have served the reset document. A GET of another row in the map is a subresource on `clockdialog://app`. It is not a navigation. That subresource may be the other map file. It is never a file outside the map.
+
+5. Dialog `webPreferences` stay the factory in the Electron window section, including `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, and `webSecurity: true`. The fuses stay the table in that section. `GrantFileProtocolExtraPrivileges` stays disabled.
+
+6. Tests that are part of this rule:
+
+- Handler unit tests for each canonical rejection: host other than `app`, method other than GET, pathname outside the map, a canonical pathname that still contains `%`, a canonical pathname that still contains `\`, a non-empty query, and a fragment-driven lookup. Each of those is 404 with an empty body and reads no file.
+- Unit tests of the pure lookup function for the raw strings in the table above. The test name or the assertion text says they are unit tests of that function, not proof of what the browser delivers. A raw `..` or `%2e%2e` that `new URL` resolves onto a key returns that key. A raw `\` that `new URL` leaves in the pathname is 404.
+- A packaged end-to-end check that the PIN, Reset, and Tunnel dialogs are each non-blank, and a check that a controller page cannot load `clockdialog://app/pin.html`.
+- A packaged end-to-end real-boundary check, from a dialog window. It attempts the traversal and encoded forms (`clockdialog://app/pin.html/../reset.html`, `clockdialog://app/%2e%2e/reset.html`, a `\` form, and `clockdialog://app/pin%2ehtml`). None of them serves a file outside the map. A cross-dialog document navigation is blocked by the full-URL navigation allowlist: the PIN window stays on `clockdialog://app/pin.html`.
+
+7. When no staff PIN is set, the PIN requirement for writes stays. A missing PIN does not open the write gate. The server still rejects the write. Setup shows a visible error whose text is `A staff PIN must be set.`, and a control that opens the PIN dialog. Both are visible on Setup without a session, while no staff PIN is set. They are not placed only inside a panel that stays hidden until a PIN session exists. A rejected write does not clear the error. The failure is never silent. The control does not submit a PIN. It asks the main process to open `clockdialog://app/pin.html`. The Controller preload may expose that one call, as the Electron window section says. The call takes no arguments and returns nothing.
+
+The main-process IPC handler for that call:
+
+1. It acts only when `BrowserWindow.fromWebContents(event.sender)?.id` equals the id of the window that hosts Setup, the controller window. This is the same sender check as the write channels. URL, prefix, and `event.senderFrame.url` are not the check. Any other sender, including a missing window, opens no window.
+2. It does nothing unless no staff PIN is set. The main process evaluates that at call time. A staff PIN that is already set opens no window. Changing an existing PIN stays on the Security menu only.
+3. It is single-instance. If the PIN dialog is already open, the handler focuses that dialog and does not open another. A second call leaves exactly one PIN dialog window.
+
+SEC-18 covers this.
 
 ## Room branding asset uploads and serving
 
@@ -410,7 +520,7 @@ SEC-14 covers the digests, the three macOS commands, the entitlements dump, the 
 
 ## Verification matrix
 
-The desktop slice is not accepted without SEC-1 through SEC-14. SEC-15 does not delay that gate. SEC-16 gates release: a release artifact is not accepted while SEC-16 is red. SEC-17 is the lone-`config.json` refusal. It does not delay the SEC-1 through SEC-14 gate. A row marked UNVERIFIED stays unverified until the check has passed on the named target.
+The desktop slice is not accepted without SEC-1 through SEC-14. SEC-15 does not delay that gate. SEC-16 gates release: a release artifact is not accepted while SEC-16 is red. SEC-17 is the lone-`config.json` refusal. It does not delay the SEC-1 through SEC-14 gate. SEC-18 is the `clockdialog:` dialog protocol, including dialog-session hardening, the canonical map, and the no-PIN Setup error. SEC-19 is the ephemeral local port on `startDesktop()`. Neither delays the SEC-1 through SEC-14 gate. A row marked UNVERIFIED stays unverified until the check has passed on the named target.
 
 | ID | Pass condition | Where it runs |
 | --- | --- | --- |
@@ -424,13 +534,15 @@ The desktop slice is not accepted without SEC-1 through SEC-14. SEC-15 does not 
 | SEC-8 | Two verified-JWT logins on the tunnel listener with different `CF-Connecting-IP` values take different tunnel counters. `X-Forwarded-For` does not create a counter. A `CF-Connecting-IP` on a request with no verified JWT does not create a counter. The same header on the local listener does not create a tunnel counter. One hundred tunnel failures do not set `writes_locked` on the local listener. | Unit tests |
 | SEC-9 | On one class, failures 1 through 7 wait 0.5s, 1s, 2s, 4s, 8s, 16s, and 30s. The 20th failure inside 15 minutes returns 423 for five minutes on that class only. The counter clears on success and when the lockout ends. The 100th failure returns 503 `writes_locked` for that class and logs the ALERT line. No HTTP route clears it. The dialog IPC clears both classes without exiting the process. A log line for a failed login contains the client key and does not contain the PIN. | Unit tests |
 | SEC-10 | A tunnel-listener document response carries HSTS, `X-Frame-Options: DENY`, the exact CSP string including `manifest-src 'self'`, `nosniff`, and `Referrer-Policy: no-referrer`. A local response carries that set without HSTS. `GET /control`, `GET /setup`, and a session response carry `Cache-Control: no-store` on both listeners. | Unit tests |
-| SEC-11 | Content windows set `contextIsolation`, `sandbox`, and `webSecurity` true and `nodeIntegration` false. Permission request and permission check deny. `will-attach-webview` denies. `will-navigate`, `will-redirect`, and `will-frame-navigate` deny `https://example.com`, `http://127.0.0.1:8080.evil.example`, and `http://127.0.0.1:8080@evil.example`. A popup is denied. The Controller preload has no write channel. The TV preload exports nothing. Dialogs load via `loadFile` inside the asar and cancel every navigation. A packaged build does not open DevTools. The packaged binary's fuses match the table in this contract. | Unit tests for the factory. Packaged release job for the packaged binary and the fuses. |
+| SEC-11 | Content windows set `contextIsolation`, `sandbox`, and `webSecurity` true and `nodeIntegration` false. Permission request and permission check deny. `will-attach-webview` denies. `will-navigate`, `will-redirect`, and `will-frame-navigate` deny `https://example.com`, `http://127.0.0.1:8080.evil.example`, and `http://127.0.0.1:8080@evil.example`. A popup is denied. The Controller preload has no write channel. The TV preload exports nothing. Dialogs load their allowlisted `clockdialog://app/` URL and deny navigation and `window.open` away from that URL. A packaged build does not open DevTools. The packaged binary's fuses match the table in this contract. | Unit tests for the factory. Packaged release job for the packaged binary and the fuses. |
 | SEC-12 | `pin:set` whose `BrowserWindow.fromWebContents(event.sender)?.id` is not the open pin dialog writes no file, including when the sender is the Controller window. A matching 4-digit non-trivial PIN produces `config.json` at mode `0600` on POSIX, and the Windows ACL is on the temp file before the hash is written. A 3-digit PIN returns `invalid_pin`. Trivial PINs `0000`, `1111`, `1234`, and `9876` return `invalid_pin`. Login still accepts an already-stored PIN and does not apply that denylist. Sessions issued before the change are rejected after it, without a process restart. `POST /api/pin`, `POST /api/tunnel`, and `POST /api/reset-writes` are not routes (404). A log capture of a PIN set and a token set contains neither value. With `safeStorage` available, `tunnel-token.bin` exists and `tunnel-token` does not, and the plaintext token is not in the blob. `getTunnelStatus` does not return the token. | Unit tests |
 | SEC-13 | Spawn is `shell: false` with an absolute path. The argv contains `tunnel`, `--no-autoupdate`, and `run`, and does not contain the token or `--token`. The child environment is the minimal set plus `TUNNEL_TOKEN`. A redactor test feeds the token on the child's stdout and asserts the app log does not contain it. No token means spawn is not called, and local `GET /display` still returns 200. After spawn, `0.0.0.0:20241` through `0.0.0.0:20245` are not listening. Quit kills the child. Killing the child does not stop Fastify. The badge text is `Remote access offline — local clock active`. | Unit tests. A live connect to Cloudflare is a separate check, not this row. |
 | SEC-14 | The three packed `cloudflared` binaries match the binary column in this contract, including after macOS signing. A corrupted copy is not spawned. On the `.app` inside the `.dmg`, `codesign --verify --deep --strict --verbose=2`, `spctl --assess --type execute --verbose`, and `xcrun stapler validate` exit 0. `codesign -d --entitlements -` matches the plist. `codesign -dv` shows the Hardened Runtime on the app and on `cloudflared`. `cloudflared`'s Team ID is `68WVV388M8`. The app's Team ID is the Developer ID Team ID. The Windows `.exe` has no Authenticode signature. The published checksum file lists all three artifacts. The release script exits non-zero when a required Apple variable is empty, without starting `electron-builder`. | Digest unit check in unit tests. Signing commands, entitlements, Team IDs, the unsigned Windows check, and the credential fail-hard check on the packaged release job. Nested notarization is UNVERIFIED until that job passes. |
 | SEC-15 | A PNG, a JPEG, and a WebP within 512 KiB and 2048×2048 are stored under `<dataDir>/branding/<slot>.<ext>`, served with the branding header set, and the SSE state carries the new 8-character hash. An SVG or an HTML file whose `Content-Type` is `image/png` returns 415 and writes nothing. A body of 524289 bytes returns 413. `:slot` values `../x`, `top-left.png`, and `top-middle` return 400 or 404 and do not escape `<dataDir>/branding/`. `PUT` and `DELETE` without a session return 401. `PUT` and `DELETE` without Origin return 403. On the tunnel listener those writes also require a valid JWT. `DELETE` removes the file, the following GET returns 404, and `/display` renders that corner blank. | Unit tests. Not part of the SEC-1 through SEC-14 gate. |
 | SEC-16 | The icon files exist and are tracked (`git ls-files --error-unmatch`): `build/icon-source.svg`, `build/icon.png` (1024×1024), `build/icon.icns`, `build/icon.ico`, `public/icon-192.png` (192×192), `public/icon-512.png` (512×512), `public/apple-touch-icon.png` (180×180), `docs/assets/icon-preview.png`, and the icon record read by `src/packaging/icon-gate.ts`. `mac.icon` is `build/icon.icns`, `win.icon` is `build/icon.ico`, and `linux.icon` is `build/icon.png`. The `.icns` magic is `icns` and the file contains sizes 16, 32, 64, 128, 256, 512, and 1024. The `.ico` header has reserved 0, type 1, and a 256 entry, plus entries for 16, 24, 32, 48, 64, and 128. PWA dimensions come from the PNG IHDR. The preflight and `npm test` require `status` to equal `approved` and `approvedBy` to name the recorded approver, and the `sha256` map to contain exactly these 8 keys: `docs/assets/icon-preview.png`, `build/icon-source.svg`, `build/icon.png`, `build/icon.icns`, `build/icon.ico`, `public/icon-192.png`, `public/icon-512.png`, `public/apple-touch-icon.png`. Each value is 64 lowercase hex characters. They recompute every hash and fail on a missing or extra key, a missing file, a mismatch, or an empty `quote`, `approvedBy`, `approvedAt`, or `channel`. The release preflight exits non-zero, before `electron-builder`, when any of that fails, and when any environment variable starts with a retired prefix. The pack log is scanned, and a log that contains `default Electron icon is used` fails the job. The commands that verify the signature still run on `theClockPoker.app`. The check is not loosened to turn a failing record into a pass. | Unit tests on every `npm test`, and the release preflight. Release gate. Not part of the SEC-1 through SEC-14 suite. |
 | SEC-17 | A one-level listing taken before `userData` is bound finds `config.json` and finds neither `theclockpoker.sqlite` nor a `clock.db` name. An entry counts whether it is a file, a symlink, or a directory. Startup refuses and creates no app file. The only allowed filesystem access to `<dataDir>` during the check is `readdir` / `readdirSync` (including `withFileTypes`). The check MUST NOT `open`, `read`, `readFile`, `stat` or `lstat` the `config.json` path. The error contains the full path and "Upgrading a CLI or trial install". Two consecutive refusals leave names, sizes, mtimes, and file bytes unchanged. On `darwin` and `win32`, `CONFIG.JSON` is the same match. On Linux that spelling is not folded and does not match. Every write of `config.json` MUST go through one writer module, today `writeConfigObject` in `src/config-file.ts`. No other module writes the `configFile()` path. Callers today: desktop `pin:set`, `tunnel:set`, `display:setPublicBypass`; CLI `savePin` (via `ensurePin` and `createApp`'s `setPin`). In the desktop process, the write MUST refuse unless `theclockpoker.sqlite` exists in `<dataDir>`. The desktop bootstrap enables this precondition before any IPC handler is registered. The CLI process MUST NOT apply it: a CLI write beside `clock.db`, with no `theclockpoker.sqlite`, MUST succeed. CLI `pin:set` behavior is unchanged. Desktop startup does not write `config.json`. | Unit tests. Not part of the SEC-1 through SEC-14 gate. |
+| SEC-18 | `registerSchemesAsPrivileged` runs before ready with privileges exactly `{ standard: true, secure: true }`. The handler is on the in-memory dialog partition only. That partition name has no `persist:` prefix and the session writes nothing to disk. Before the first dialog loads, the dialog session's permission request handler denies, its permission check handler returns false, and `will-attach-webview` denies. Each dialog window has `setWindowOpenHandler` and the full-URL navigation allowlist. Lookup uses the canonical `new URL(request.url).pathname` as an exact map key. A canonical pathname that is a key returns that file. `clockdialog://app/pin.html/../reset.html` and `clockdialog://app/%2e%2e/pin.html` are map hits, not 404s. 404 with an empty body and no file read: host other than `app`, method other than GET, pathname outside the map, a canonical pathname that still contains `%` or `\`, a non-empty query, and a fragment-driven lookup. Responses send `Content-Type`, `nosniff`, and the document CSP, and the dialog meta tag stays. Dialogs load `clockdialog://app/pin.html`, `clockdialog://app/reset.html`, and `clockdialog://app/tunnel.html`. A controller page cannot load `clockdialog://app/pin.html`. A packaged run shows each of the three dialogs non-blank. From a dialog window, traversal and encoded forms serve no file outside the map, and a cross-dialog document navigation is blocked by the full-URL allowlist. With no staff PIN set, a write is still rejected and Setup shows `A staff PIN must be set.` plus a control that opens the PIN dialog, visible without a session. The open-PIN handler: a sender that is not the controller opens no window; a staff PIN that is already set opens no window; a second call leaves exactly one PIN dialog. | Unit tests of the handler, of the pure lookup function (labeled as that function, not as what the browser delivers), of the dialog-session handlers and the non-persistent partition, and of the three open-PIN cases. Packaged end-to-end for the non-blank dialogs, the controller-page refusal, and the real-boundary traversal check. Not part of the SEC-1 through SEC-14 gate. |
+| SEC-19 | `startDesktop({ port: 0 })` with no tunnel token binds the local listener once, reads `server.address().port`, and uses that assigned port for the controller URL, window loads, status, and the local host and origin allowlists. The reported port is not `0`. `parseDesktopPort` rejects `0`, and `THECLOCKPOKER_LOCAL_PORT=0` is refused before listen. Any programmatic `port` other than `0` is refused before listen. `port: 0` with a configured tunnel token is refused before listen and leaves no listening socket. A test that needs a free local port passes `port: 0` and does not probe. | Unit tests. Not part of the SEC-1 through SEC-14 gate. |
 
 ## Trial files in the data directory
 
