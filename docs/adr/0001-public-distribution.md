@@ -53,7 +53,7 @@ They are uploaded alongside the versioned names. The landing page links to `http
 
 Building a release and publishing it are separate. The publish job runs only on manual `workflow_dispatch`, with an explicit version input, after maintainer review and the maintainer's go for that version. A maintainer approves the `release` environment deployment for that publish.
 
-A draft is not created unless `e2e / e2e-packaged (macos-14)` and `e2e / e2e-packaged (windows-latest)` are green on that SHA, and unless the maintainer has recorded the signed-artifact click-through with screenshots. That gate is [the packaged E2E harness contract](../contracts/packaged-e2e-harness.md). The checks join the `main` ruleset only after the rollout in that contract. They are not required before that rollout.
+A draft is not created unless `e2e / e2e-packaged (macos-15)` and `e2e / e2e-packaged (windows-latest)` are green on that SHA, and unless the maintainer has recorded the signed-artifact click-through with screenshots. That gate is [the packaged E2E harness contract](../contracts/packaged-e2e-harness.md). The checks join the `main` ruleset only after the rollout in that contract. They are not required before that rollout.
 
 Releases are draft first. Assets are immutable once published. There is no re-upload over a published asset. A bad byte is a new version.
 
@@ -88,7 +88,7 @@ Status: Accepted.
 - `test` (ubuntu) and `macos` run on every `pull_request` (`opened`, `synchronize`, `reopened`, `ready_for_review`), with `macos` skipping drafts.
 - Both also run on push to `main` and on `workflow_dispatch`.
 - Job-level concurrency with cancel-in-progress, and `timeout-minutes: 15`.
-- Both are required status checks on `main`. `e2e / e2e-packaged (macos-14)` and `e2e / e2e-packaged (windows-latest)` are specified by [the packaged E2E harness contract](../contracts/packaged-e2e-harness.md) and are not required checks until that contract's rollout says to add them.
+- Both are required status checks on `main`. `e2e / e2e-packaged (macos-15)` and `e2e / e2e-packaged (windows-latest)` are specified by [the packaged E2E harness contract](../contracts/packaged-e2e-harness.md) and are not required checks until that contract's rollout says to add them.
 - `release.yml` is `workflow_dispatch` only, never `pull_request_target`, and secrets are never exposed to pull-request workflows.
 
 ### Release preflight scans
