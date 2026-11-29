@@ -11,7 +11,7 @@ Placeholders are not credentials and not machine paths. `<localPort>` is the por
 ## Assumptions
 
 - The product name is `theClockPoker`. The bundle id is `com.theclockpoker.highhandclock`. Both come from `src/packaging/builder-config.ts`. The harness does not rename either.
-- The shipped bugs this gate exists to catch are on `0.1.0`: Save on High Hand Setup does nothing, and Security > Set / Change Staff PIN opens a blank modal. Unit tests, integration tests, and the dev-Electron / Xvfb smoke did not catch them. Those runs stay. They are not this gate.
+- The shipped bugs this gate exists to catch are on `0.1.0`: Save on High Hand Setup does nothing, and Security > Set / Change Staff PIN opens a blank dialog. Unit tests, integration tests, and the dev-Electron / Xvfb smoke did not catch them. Those runs stay. They are not this gate.
 - High Hand Setup is not its own `BrowserWindow`. The controller loads `http://127.0.0.1:<localPort>/control` (`src/desktop/main.ts`). The Setup link goes to `/setup` in that same window. The document title is `High Hand Setup`. The heading text is `Setup` (`public/setup.html`).
 - The local listener defaults to `8080`, the tunnel listener to `8081`, and the LAN port to `8082` (`resolveDesktopPorts` in `src/desktop/ports.ts`). The packaged shortcut listens on `127.0.0.1` for the local and tunnel ports only. It does not listen on the LAN port unless `LAN=1` or `--lan` is set, and the packaged start path MUST NOT pass either ([the security contract](desktop-and-tunnel-security.md), listener isolation). A note that called the local server `8081` does not match this tree. `8081` is the tunnel listener.
 - SEC-17 in that security contract is the lone-`config.json` refusal. It is not a port rule. The port-collision failure this gate has to stop flaking is the one in `test/desktop-ports.test.ts` (`resolveDesktopPorts` throws when the three ports are not distinct, before listen) together with the allocate-then-release race in `freePort()` in `scripts/packaged-smoke.mjs`. Two packaged processes, or that smoke and this harness, can lose the port between `close` and the app's `listen`.
@@ -273,9 +273,11 @@ Same controller window, path `/control/history`. Document title `High Hand Histo
 
 Footer labels `Countdown`, `Table`, and `Payout` are the first-launch content when no session exists, along with the text `No high hand scheduled` (`src/clock.ts`).
 
-### Set / Change Staff PIN modal
+### Set / Change Staff PIN dialog
 
-`BrowserWindow`, title `Set / Change Staff PIN`. The forward load is `clockdialog://app/pin.html` in [the security contract](desktop-and-tunnel-security.md). The 0.1.0 build calls `loadFile` on `electron/dialogs/pin.html` and the modal is blank. Parent is the controller. `show` stays false until `ready-to-show`.
+`BrowserWindow`, title `Set / Change Staff PIN`. The forward load is `clockdialog://app/pin.html` in [the security contract](desktop-and-tunnel-security.md). The 0.1.0 build calls `loadFile` on `electron/dialogs/pin.html` and the dialog is blank. `show` stays false until `ready-to-show`.
+
+The same window shape applies to Set / Change Staff PIN, Reset Write Lock, and Tunnel Setup, on every platform. Each is a titled window with the native close button. `parent` is the controller, for z-order. `modal` is false. The window is not a sheet and it is not app-modal. `resizable` is false. `useContentSize` is true. The content size is large enough that [Dialog lifecycle](#dialog-lifecycle) (b) holds at the default font. The content size is not a fixed 440 by 360. Each dialog is single-instance: opening it again focuses the existing window. Closing the controller closes any open dialog. The navigation rules, the `window.open` deny-all, the preload split, and the sender-id check are unchanged.
 
 | Anchor | Existing on `0.1.0` | `data-testid` the app MUST add |
 | --- | --- | --- |
@@ -283,11 +285,13 @@ Footer labels `Countdown`, `Table`, and `Payout` are the first-launch content wh
 | New PIN | `#entry`, label `New PIN` | `pin-entry` |
 | Confirm PIN | `#confirm`, label `Confirm PIN` | `pin-confirm` |
 | Save | button named `Save PIN` | `pin-save` |
+| Cancel | button named `Cancel` | `pin-cancel` |
+| Close | button named `Close`, shown after a successful save | `pin-close` |
 | Note | `#note` | `pin-note` |
 
 There is no old-PIN input. A test that waits for one does not match the product.
 
-The dialog stylesheet link is `../../public/theme.css`. The pack copies `public/` to `dist/public` (`scripts/copy-static.mjs`) and packs `dist/**` plus `electron/**`. That relative URL is `<asar>/public/theme.css`, which is not a packed path. The implementation MUST point `pin.html`, `reset.html`, and `tunnel.html` at stylesheets and scripts that exist inside the asar. A failed load of `theme.css` or `dialog.css` is a failure signal, not an allowlist entry. This is required for the suite to go green. It is also the first place to look for the blank modal. The regression test does not assume this is the only cause. The confirmed cause was the asar `file://` restriction.
+The dialog stylesheet link is `../../public/theme.css`. The pack copies `public/` to `dist/public` (`scripts/copy-static.mjs`) and packs `dist/**` plus `electron/**`. That relative URL is `<asar>/public/theme.css`, which is not a packed path. The implementation MUST point `pin.html`, `reset.html`, and `tunnel.html` at stylesheets and scripts that exist inside the asar. A failed load of `theme.css` or `dialog.css` is a failure signal, not an allowlist entry. This is required for the suite to go green. It is also the first place to look for the blank dialog. The regression test does not assume this is the only cause. The confirmed cause was the asar `file://` restriction.
 
 ### Reset Write Lock modal
 
@@ -295,6 +299,8 @@ The dialog stylesheet link is `../../public/theme.css`. The pack copies `public/
 | --- | --- | --- |
 | Heading | `h1` named `Reset Write Lock` | `reset-heading` |
 | Clear | `#reset`, button named `Clear the write lock` | `reset-clear` |
+| Cancel | button named `Cancel` | `reset-cancel` |
+| Close | button named `Close`, shown after a successful save | `reset-close` |
 | Note | `#note` | `reset-note` |
 
 ### Tunnel Setup modal
@@ -308,6 +314,9 @@ The sweep opens this modal and checks that it rendered. It does not save a token
 | Team domain | `#team` | `tunnel-team` |
 | Audience | `#audience` | `tunnel-audience` |
 | Save | button named `Save` | `tunnel-save` |
+| Cancel | button named `Cancel` | `tunnel-cancel` |
+| Close | button named `Close`, shown after a successful save | `tunnel-close` |
+| Note | `#note` | `tunnel-note` |
 
 The keep-awake warning is a native message box (`dialog.showMessageBox` in `src/desktop/main.ts`), not one of these windows. Its text is not a tunnel error. If it appears, dismiss it. It is not a blank-window failure. A message box whose text matches `/tunnel/i` fails the test, which is the rule `firstRunSmokeProblems` already applies.
 
@@ -344,19 +353,35 @@ On `0.1.0` this flow is red: Save does not leave the session in the list, or the
 
 ### Security
 
-Open `Set / Change Staff PIN`. The heading and both password fields are visible, and the screenshot check passes. On `0.1.0` this is red because the modal is blank.
+Open `Set / Change Staff PIN`. The heading and both password fields are visible, and the screenshot check passes. On `0.1.0` this is red because the dialog is blank.
 
-Set: type `<PIN>` in both fields, click `Save PIN`. `#note` is `PIN saved. Sign in again on the Controller.`
+Set: open the dialog, type `<PIN>` in both fields, click `Save PIN`. `#note` is `PIN saved. Sign in again on the Controller.` Close it as in [Dialog lifecycle](#dialog-lifecycle) (a) before the next step.
 
-Change: open the dialog again, type `<PIN2>` in both fields, save. The same note is shown. This is the change. There is no old-PIN field to fill.
+Change: open the dialog again, type `<PIN2>` in both fields, save. The same note is shown. This is the change. There is no old-PIN field to fill. Close it as in (a) before the next step.
 
-Wrong PIN, dialog: open the dialog, type `<PIN2>` and `2469`, save. `#note` is `Those entries do not match.` Login with `<PIN2>` still works afterward.
+Wrong PIN, dialog: open the dialog again, type `<PIN2>` and `2469`, save. `#note` is `Those entries do not match.` Dismiss it as in (c) before the next step. Login with `<PIN2>` still works afterward.
 
-Wrong PIN, trivial: type `1234` in both fields, save. `#note` is `Use 4 to 12 digits that are not all the same or a straight run.`
+Wrong PIN, trivial: open the dialog again, type `1234` in both fields, save. `#note` is `Use 4 to 12 digits that are not all the same or a straight run.` Dismiss it as in (c) before the login step.
 
 Wrong PIN, login: on the controller, type `<PIN>` and Unlock. `#pin-error` is `Wrong PIN.` The hand UI stays hidden. Then type `<PIN2>` and Unlock. The hand UI is shown.
 
-Do not type either PIN into a channel other than those fields. The fields are `type="password"`. Take screenshots after the dialog script clears the fields (it clears them on submit).
+Do not type either PIN into a channel other than those fields. The fields are `type="password"`. Take screenshots after the dialog script clears the fields (it clears them on submit). Set, Change, and each Wrong-PIN step open the dialog at the start of that step.
+
+### Dialog lifecycle
+
+This applies to Set / Change Staff PIN, Reset Write Lock, and Tunnel Setup. The packaged E2E MUST run it on both `macos-15` and `windows-latest`.
+
+The success note after a successful save is `PIN saved. Sign in again on the Controller.` on the PIN dialog, `Write lock cleared.` on Reset Write Lock, and `Saved.` on Tunnel Setup when the reload left the note empty. When the tunnel reload set a status, that status is `Token is set.` or `Token is not set.`
+
+The longest message rendered in `#note` for the second in-bounds check is `Use 4 to 12 digits that are not all the same or a straight run.` on the PIN dialog, `This window cannot clear the write lock.` on Reset Write Lock, and `OS encryption is unavailable, so the tunnel token is stored in a plaintext file (mode 0600).` on Tunnel Setup.
+
+(a) Close after success. After a successful save, the success note is shown and a button labelled `Close` is visible and focused. Clicking `Close`, or pressing Enter or Esc on it, destroys the dialog window within 2 s. After that, the controller window is focused and accepts input: typing in the controller PIN field and clicking Unlock works. The Set, Change, and Wrong-PIN steps reopen the dialog for each step.
+
+(b) In bounds. At the default content size and the default font, the heading, every input, `#note`, the primary button, and `Cancel` have `getBoundingClientRect` fully inside 0..innerWidth by 0..innerHeight, and `document.documentElement.scrollHeight` is less than or equal to `innerHeight`. Run this before submit, and again with the longest message the dialog can show rendered in `#note`.
+
+(c) Dismiss without saving. A `Cancel` button, the Esc key, and the native close button each close the dialog within 2 s with no state change. PIN login with the previous PIN still works. The write lock is still held. The tunnel config and the token file are unchanged: byte-compare them, or they are absent as they were before the dialog opened. The native close button is required. It follows the same rule as `Cancel`.
+
+(d) Each of (a), (b), and (c) is red against a pack of `2f52ccb`. The names are in [Bug regression rule](#bug-regression-rule), next to `bug-pin-modal-blank`.
 
 ### Every window and modal
 
@@ -370,7 +395,7 @@ Open each of these in one launch and apply [blank detection](#blank-detection) t
 - Reset Write Lock
 - Tunnel Setup
 
-Each MUST show its heading from the selector contract, and its inputs or primary button MUST be visible. History's heading is enough. Reset's heading and `Clear the write lock` are enough. The sweep does not have to clear the lock or save a tunnel.
+Each MUST show its heading from the selector contract, and its inputs or primary button MUST be visible. History's heading is enough. Reset's heading and `Clear the write lock` are enough. Set / Change Staff PIN, Reset Write Lock, and Tunnel Setup each MUST show `Cancel`. The sweep does not have to clear the lock or save a tunnel.
 
 ### Controller round trip
 
@@ -431,16 +456,21 @@ On failure and on success, the job uploads:
 
 Write them under `e2e/packaged/artifacts/`. Upload that directory with `actions/upload-artifact`, `if: always()`, artifact name `e2e-packaged-<runner>`. Do not upload the temp data directory, `config.json`, or `theclockpoker.sqlite`. Screenshots are taken after PIN fields are cleared.
 
+The `THECLOCKPOKER_E2E_RELEASE_REVIEW` screenshot mode is defined in [the Windows release review contract](windows-release-review.md) and is off for the PR matrix.
+
 ## Bug regression rule
 
 Each user-found bug gets a test under `e2e/packaged/` that is red on a pack of shipped `0.1.0` and green on the fix. The red run uses the existing selectors, so it fails because of the bug, not because a new `data-testid` is absent. The implementation records that red run (command, pack path, failing assertion) in the pull request that fixes the bug.
 
-The two current tests:
+The current tests:
 
 | Test name | Bug on `0.1.0` | Red when | Green when |
 | --- | --- | --- | --- |
 | `bug-save-session` | Save in High Hand Setup does nothing | After Save, `#list` does not show `Synthetic Session`, or it is gone after quit and relaunch | The edit to payout `11` is still in the list after relaunch |
-| `bug-pin-modal-blank` | Security > Set / Change Staff PIN opens a blank modal | The heading `Set / Change Staff PIN` is not visible, or the screenshot check says the modal is blank | The heading, `#entry`, and `#confirm` are visible, and the screenshot check passes |
+| `bug-pin-modal-blank` | Security > Set / Change Staff PIN opens a blank dialog | The heading `Set / Change Staff PIN` is not visible, or the screenshot check says the dialog is blank | The heading, `#entry`, and `#confirm` are visible, and the screenshot check passes |
+| `bug-dialog-close-after-success` | After a successful save the dialog stays open. A pack of `2f52ccb` has no `Close` button, and the PIN success path never closes the window | The success note is missing, `Close` is missing or not focused, or the dialog window is still open 2 s after `Close`, Enter, or Esc | The success note is shown, `Close` is visible and focused, and `Close`, Enter, or Esc destroys the window within 2 s. The controller then accepts the PIN field and Unlock |
+| `bug-dialog-in-bounds` | The PIN dialog content overflows at a fixed 440 by 360 on a pack of `2f52ccb` | Before submit, or with the longest note shown, a required box falls outside 0..innerWidth by 0..innerHeight, or `scrollHeight` is greater than `innerHeight` | Both in-bounds checks pass on PIN, Reset, and Tunnel at the default content size |
+| `bug-dialog-dismiss` | A pack of `2f52ccb` has no `Cancel`, and the native close button and Esc do not dismiss without saving | `Cancel`, Esc, or the native close button leaves the window up past 2 s, or the PIN, the write lock, or the tunnel config or token file changes | `Cancel`, Esc, and the native close button each close the dialog within 2 s and leave that state unchanged |
 
 A later bug follows the same rule. The test name starts with `bug-`.
 
