@@ -107,6 +107,33 @@ test('packaged no-tunnel smoke gates the draft on each platform that built', () 
   assert.match(jobs.publish ?? '', /needs\.e2e\.result == 'success'/);
 });
 
+test('publish=true builds nothing and refuses when no draft exists', () => {
+  const jobs = workflowJobs(readFileSync(releasePath, 'utf8'));
+  for (const name of ['macos-arm64', 'macos-x64', 'windows', 'e2e', 'checksums']) {
+    assert.match(jobs[name] ?? '', /inputs\.publish != true/, name);
+  }
+  const publish = jobs.publish ?? '';
+  assert.match(publish, /inputs\.publish == true/);
+  assert.match(publish, /!cancelled\(\)/);
+  const sha = 'b'.repeat(40);
+  const ran = runPublish({
+    mode: 'absent',
+    publish: 'true',
+    files: {
+      'theClockPoker-0.1.0-arm64.dmg': 'arm-bytes',
+      'theClockPoker-0.1.0-x64.dmg': 'intel-bytes',
+      'theClockPoker-0.1.0-x64.exe': 'win-bytes',
+    },
+    version: '0.1.0',
+    sha,
+  });
+  assert.notEqual(ran.status, 0);
+  assert.match(ran.stderr, /no draft/);
+  assert.equal(ran.args.includes('create'), false);
+  assert.equal(ran.args.includes('upload'), false);
+  assert.equal(ran.args.includes('edit'), false);
+});
+
 test('checksums needs the unsigned e2e caller and a skipped click-through cannot draft', () => {
   const jobs = workflowJobs(readFileSync(releasePath, 'utf8'));
   const e2e = jobs.e2e ?? '';
@@ -194,41 +221,6 @@ test('publish-draft uploads fixed names onto a draft and refuses a published rel
   assert.equal(published.args.includes('create'), false);
   assert.equal(published.args.includes('upload'), false);
   assert.equal(published.args.includes('edit'), false);
-
-  const partial = runPublish({
-    mode: 'absent',
-    publish: 'true',
-    files: { 'theClockPoker-0.1.0-x64.exe': 'win-bytes' },
-    version: '0.1.0',
-    sha,
-  });
-  assert.notEqual(partial.status, 0);
-  assert.match(partial.stderr, /fixed/);
-  assert.equal(partial.args.includes('--draft=false'), false);
-  assert.equal(partial.args.includes('create'), false);
-
-  const shipped = runPublish({
-    mode: 'absent',
-    publish: 'true',
-    files: {
-      'theClockPoker-0.1.0-arm64.dmg': 'arm-bytes',
-      'theClockPoker-0.1.0-x64.dmg': 'intel-bytes',
-      'theClockPoker-0.1.0-x64.exe': 'win-bytes',
-    },
-    version: '0.1.0',
-    sha,
-  });
-  assert.equal(shipped.status, 0, shipped.stderr);
-  assert.ok(shipped.args.includes('--draft'));
-  assert.ok(shipped.args.includes('--draft=false'));
-  for (const name of [
-    'theClockPoker-mac-arm64.dmg',
-    'theClockPoker-mac-x64.dmg',
-    'theClockPoker-windows-x64.exe',
-    'SHA256SUMS',
-  ]) {
-    assert.ok(shipped.args.some((arg) => arg.endsWith(name)), name);
-  }
 
   const mismatch = runPublish({
     mode: 'absent',
