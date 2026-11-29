@@ -3,7 +3,9 @@ export function isAllowedNavigation(target: string, allowed: string): boolean {
     const parsed = new URL(target);
     const rule = new URL(allowed);
     if (rule.pathname !== '/' && rule.pathname !== '') {
-      return parsed.origin === rule.origin
+      return parsed.protocol === rule.protocol
+        && parsed.hostname.toLowerCase() === rule.hostname.toLowerCase()
+        && parsed.port === rule.port
         && parsed.pathname === rule.pathname
         && parsed.search === ''
         && parsed.hash === ''

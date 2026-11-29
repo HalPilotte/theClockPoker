@@ -39,7 +39,7 @@ export type GuardSession = {
 };
 
 export type GuardContents = {
-  setWindowOpenHandler(handler: (details: unknown) => { action: 'deny' }): void;
+  setWindowOpenHandler(handler: (details: unknown) => { action: 'allow' | 'deny' }): void;
   on(event: string, handler: (event: Preventable, target?: unknown) => void): void;
 };
 
@@ -50,11 +50,30 @@ export function attachSessionGuards(guardSession: GuardSession): void {
   guardSession.setPermissionCheckHandler(() => false);
 }
 
+function exactPageAllow(allowed: string): boolean {
+  try {
+    const rule = new URL(allowed);
+    return rule.pathname !== '/' && rule.pathname !== '';
+  } catch {
+    return false;
+  }
+}
+
+function openTarget(details: unknown): string {
+  if (details && typeof details === 'object' && 'url' in details) return String((details as { url: unknown }).url);
+  return '';
+}
+
 export function attachContentsGuards(contents: GuardContents, allowedOrigin: string): void {
   contents.on('will-attach-webview', (event) => {
     event.preventDefault();
   });
-  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.setWindowOpenHandler((details) => {
+    if (exactPageAllow(allowedOrigin) && isAllowedNavigation(openTarget(details), allowedOrigin)) {
+      return { action: 'allow' };
+    }
+    return { action: 'deny' };
+  });
   const guard = (event: Preventable, target?: unknown) => {
     if (!isAllowedNavigation(navigationTarget(target), allowedOrigin)) event.preventDefault();
   };

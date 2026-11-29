@@ -11,7 +11,7 @@ const openPin = document.querySelector('#open-pin');
 
 function showError(message) {
   const needsPin = message === 'PIN not set';
-  error.textContent = needsPin ? 'Set a staff PIN before saving a session.' : (message || '');
+  error.textContent = needsPin ? 'A staff PIN must be set.' : (message || '');
   openPin.hidden = !needsPin;
 }
 

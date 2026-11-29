@@ -7,7 +7,7 @@ import type { DesktopHandle } from '../server.js';
 import { bootDesktopIpc } from '../config-file.js';
 import { applyRestrictiveAcl } from './acl.js';
 import { bindDesktopUserData } from './data-dir.js';
-import { classifyDialogRequest, dialogAssetPath, dialogPageUrl, DIALOG_SCHEME } from './dialog-protocol.js';
+import { classifyDialogRequest, dialogAssetPath, dialogPageUrl, DIALOG_PARTITION, DIALOG_SCHEME } from './dialog-protocol.js';
 import { DialogService, dialogKindForAction, type DialogKind } from './dialogs.js';
 import { DOCUMENT_CSP } from './tunnel-policy.js';
 import { TvKeepAwake } from './keep-awake.js';
@@ -18,6 +18,8 @@ import { startDesktop } from './runtime.js';
 import { readTunnelToken, tunnelTokenPaths } from './tunnel-config.js';
 import { tunnelStatusForWindow } from './tunnel-status.js';
 import { TvPresenter } from './tv-window.js';
+import { readPin } from '../pin.js';
+import { decidePinDialogOpen } from './pin-dialog-open.js';
 import { attachContentsGuards, attachSessionGuards, contentWebPreferences, type GuardContents, type GuardSession } from './window-policy.js';
 
 protocol.registerSchemesAsPrivileged([
@@ -75,7 +77,14 @@ void app.whenReady().then(async () => {
     return;
   }
   const origin = `http://127.0.0.1:${runtime.localPort}`;
-  const dialogSession = session.fromPartition('clockdialog');
+  const dialogSession = session.fromPartition(DIALOG_PARTITION);
+  attachSessionGuards(dialogSession as unknown as GuardSession);
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.session !== dialogSession) return;
+    contents.on('will-attach-webview', (event) => {
+      event.preventDefault();
+    });
+  });
   dialogSession.protocol.handle(DIALOG_SCHEME, (request) => {
     const decision = classifyDialogRequest(request.method, request.url);
     const headers = {
@@ -235,7 +244,18 @@ void app.whenReady().then(async () => {
   ipcMain.handle('pin-dialog:open', (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     const controllerId = controller && !controller.isDestroyed() ? controller.id : null;
-    if (!owner || owner.id !== controllerId) return;
+    const existing = openDialogs.get('pin');
+    const decision = decidePinDialogOpen({
+      senderId: owner?.id ?? null,
+      controllerId,
+      pinIsSet: readPin(join(dataDir, 'config.json')) !== null,
+      pinDialogOpen: Boolean(existing && !existing.isDestroyed()),
+    });
+    if (decision.action === 'ignore') return;
+    if (decision.action === 'focus' && existing && !existing.isDestroyed()) {
+      existing.focus();
+      return;
+    }
     openDialog('pin');
   });
 

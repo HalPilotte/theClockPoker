@@ -354,14 +354,39 @@ async function clickMenu(pid: number, menu: string, item: string): Promise<void>
       $pidCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, ${pid})
       $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $pidCond)
       if (-not $win) { throw 'accessibility: window was not found' }
+      $win.SetFocus()
       $menuCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, ${JSON.stringify(menu)})
       $menuItem = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $menuCond)
       if (-not $menuItem) { throw 'accessibility: menu was not found' }
-      $expand = $menuItem.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-      $expand.Expand()
-      Start-Sleep -Milliseconds 200
+      $opened = $false
+      try {
+        $expand = $menuItem.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        $expand.Expand()
+        $opened = $true
+      } catch {}
+      if (-not $opened) {
+        try {
+          $legacy = $menuItem.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern)
+          $legacy.DoDefaultAction()
+          $opened = $true
+        } catch {}
+      }
+      if (-not $opened) {
+        try {
+          $bar = $menuItem.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+          $bar.Invoke()
+          $opened = $true
+        } catch {}
+      }
+      if (-not $opened) { throw 'accessibility: menu expand was denied' }
+      Start-Sleep -Milliseconds 300
       $itemCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, ${JSON.stringify(item)})
-      $entry = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $itemCond)
+      $entry = $null
+      $deadline = (Get-Date).AddSeconds(2)
+      while ((Get-Date) -lt $deadline -and -not $entry) {
+        $entry = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $itemCond)
+        if (-not $entry) { Start-Sleep -Milliseconds 100 }
+      }
       if (-not $entry) { throw 'accessibility: menu item was not found' }
       $invoke = $entry.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
       $invoke.Invoke()
@@ -486,7 +511,8 @@ export class AppSession {
         await clickMenu(this.child.pid ?? 0, menu, item);
       } catch (error) {
         const message = error instanceof Error ? error.message : 'accessibility: menu click failed';
-        throw new Error(message.includes('accessibility:') ? message : `accessibility: ${message}`);
+        lastError = message.includes('accessibility:') ? message : `accessibility: ${message}`;
+        continue;
       }
       const deadline = Date.now() + 2500;
       while (Date.now() < deadline) {

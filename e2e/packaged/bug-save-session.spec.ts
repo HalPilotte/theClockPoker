@@ -22,7 +22,7 @@ test('bug-save-session', async ({ app }) => {
   await control.locator('#interval').fill('60');
   await control.locator('#payout').fill('10');
   await control.getByRole('button', { name: 'Save session' }).click();
-  await expect(control.locator('#error')).toHaveText('Set a staff PIN before saving a session.');
+  await expect(control.locator('#error')).toHaveText('A staff PIN must be set.');
   await expect(control.getByRole('button', { name: 'Set staff PIN' })).toBeVisible();
   await expect(control.locator('#list')).toBeEmpty();
 

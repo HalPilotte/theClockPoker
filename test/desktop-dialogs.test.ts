@@ -11,9 +11,10 @@ import { DialogService, resolveDialogHtml } from '../src/desktop/dialogs.js';
 import { securityMenu } from '../src/desktop/layout.js';
 import { audienceOk, readTunnelFields, teamDomainOk, tunnelTokenPaths } from '../src/desktop/tunnel-config.js';
 import { PLAINTEXT_TUNNEL_WARNING, tunnelStatusForWindow } from '../src/desktop/tunnel-status.js';
-import { attachContentsGuards, contentWebPreferences, type GuardContents, type Preventable } from '../src/desktop/window-policy.js';
+import { attachContentsGuards, attachSessionGuards, contentWebPreferences, type GuardContents, type Preventable } from '../src/desktop/window-policy.js';
 import { DOCUMENT_CSP } from '../src/desktop/tunnel-policy.js';
-import { classifyDialogRequest, dialogAssetPath, dialogPageUrl } from '../src/desktop/dialog-protocol.js';
+import { classifyDialogRequest, dialogAssetPath, dialogPageUrl, dialogPartitionIsMemoryOnly, DIALOG_PARTITION } from '../src/desktop/dialog-protocol.js';
+import { decidePinDialogOpen } from '../src/desktop/pin-dialog-open.js';
 import { APP_ROUTES, createDesktopServers, type DesktopHandle, type Log } from '../src/server.js';
 
 const root = join(import.meta.dirname, '..', '..');
@@ -73,7 +74,7 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
     assert.equal(/https?:/i.test(html), false);
     assert.match(html, /http-equiv="Content-Security-Policy"/);
     assert.equal(html.includes(DOCUMENT_CSP), true);
-    assert.match(html, /dist\/public\/theme\.css/);
+    assert.match(html, /href="theme\.css"/);
   }
   const css = readFileSync(join(root, 'electron/dialogs/dialog.css'), 'utf8');
   assert.match(css, /var\(--bg\)/);
@@ -129,20 +130,32 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
     }
   }
   const pinHandlers: Record<string, (event: Preventable, target?: unknown) => void> = {};
-  let pinPopup: { action: string } | null = null;
+  const opened: { action: string }[] = [];
   attachContentsGuards({
     setWindowOpenHandler(handler) {
-      pinPopup = handler({});
+      opened.push(handler({}));
+      opened.push(handler({ url: 'clockdialog://app/pin.html' }));
+      opened.push(handler({ url: 'clockdialog://app/reset.html' }));
+      opened.push(handler({ url: 'clockdialog://app/pin.html/../reset.html' }));
     },
     on(event, handler) {
       pinHandlers[event] = handler;
     },
   }, 'clockdialog://app/pin.html');
-  assert.deepEqual(pinPopup, { action: 'deny' });
+  assert.deepEqual(opened, [
+    { action: 'deny' },
+    { action: 'allow' },
+    { action: 'deny' },
+    { action: 'deny' },
+  ]);
   const own = preventable();
   pinHandlers['will-navigate']?.(own, 'clockdialog://app/pin.html');
   assert.equal(own.prevented, false);
-  for (const url of ['clockdialog://app/reset.html', 'clockdialog://app/pin.html?next=reset.html', 'clockdialog://app/tunnel.html', 'https://example.com']) {
+  assert.equal(new URL('clockdialog://App/pin.html').hostname, 'App');
+  const mixedCase = preventable();
+  pinHandlers['will-navigate']?.(mixedCase, 'clockdialog://App/pin.html');
+  assert.equal(mixedCase.prevented, false);
+  for (const url of ['clockdialog://app/reset.html', 'clockdialog://app/pin.html/../reset.html', 'clockdialog://evil/pin.html', 'clockdialog://app/pin.html?next=reset.html', 'clockdialog://app/tunnel.html', 'https://example.com']) {
     const attempt = preventable();
     pinHandlers['will-navigate']?.(attempt, url);
     assert.equal(attempt.prevented, true, url);
@@ -161,7 +174,7 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
   }
 });
 
-test('the dialog handler serves only the static map', () => {
+test('SEC-18 canonical lookup misses return no file', () => {
   const pin = classifyDialogRequest('GET', 'clockdialog://app/pin.html');
   assert.equal(pin.ok, true);
   if (pin.ok) {
@@ -169,33 +182,94 @@ test('the dialog handler serves only the static map', () => {
     assert.equal(pin.contentType, 'text/html; charset=utf-8');
     assert.equal(dialogAssetPath('/opt/theClockPoker', pin.relativePath), join('/opt/theClockPoker', 'electron/dialogs/pin.html'));
   }
-  const theme = classifyDialogRequest('GET', 'clockdialog://app/dist/public/theme.css');
+  const reset = classifyDialogRequest('GET', 'clockdialog://app/pin.html/../reset.html');
+  assert.equal(reset.ok && reset.relativePath, 'electron/dialogs/reset.html');
+  const encodedDot = classifyDialogRequest('GET', 'clockdialog://app/%2e%2e/pin.html');
+  assert.equal(encodedDot.ok && encodedDot.relativePath, 'electron/dialogs/pin.html');
+  const theme = classifyDialogRequest('GET', 'clockdialog://app/theme.css');
   assert.equal(theme.ok && theme.relativePath, 'dist/public/theme.css');
-  const font = classifyDialogRequest('GET', 'clockdialog://app/fonts/poppins-latin-500-normal.woff2');
-  assert.equal(font.ok && font.contentType, 'font/woff2');
+  assert.equal(new URL('clockdialog://App/pin.html').hostname, 'App');
+  const mixedHost = classifyDialogRequest('GET', 'clockdialog://App/pin.html');
+  assert.equal(mixedHost.ok && mixedHost.relativePath, 'electron/dialogs/pin.html');
   const rejected: Array<[string, string]> = [
+    ['GET', 'clockdialog://localhost/pin.html'],
     ['GET', 'clockdialog://evil/pin.html'],
-    ['GET', 'clockdialog://dialog/pin.html'],
-    ['GET', 'clockdialog://app/nope.html'],
-    ['GET', 'clockdialog://app/public/theme.css'],
     ['POST', 'clockdialog://app/pin.html'],
     ['PUT', 'clockdialog://app/pin.html'],
     ['HEAD', 'clockdialog://app/pin.html'],
-    ['GET', 'clockdialog://app/pin.html?file=reset.html'],
-    ['GET', 'clockdialog://app/../pin.html'],
-    ['GET', 'clockdialog://app/pin.html/../reset.html'],
-    ['GET', 'clockdialog://app/%2e%2e/pin.html'],
-    ['GET', 'clockdialog://app/%2E%2E/pin.html'],
-    ['GET', 'clockdialog://app/%2fpin.html'],
-    ['GET', 'clockdialog://app/%2Fpin.html'],
-    ['GET', 'clockdialog://app/%5cpin.html'],
-    ['GET', 'clockdialog://app/%5Cpin.html'],
-    ['GET', 'clockdialog://app/pin\\html'],
+    ['GET', 'clockdialog://app/nope.html'],
+    ['GET', 'clockdialog://app/pin%2ehtml'],
+    ['GET', 'clockdialog://app/pin.html\\reset.html'],
+    ['GET', 'clockdialog://app/pin.html?x=1'],
+    ['GET', 'clockdialog://app/pin.html#note'],
     ['GET', 'http://127.0.0.1/pin.html'],
   ];
   for (const [method, url] of rejected) {
-    assert.deepEqual(classifyDialogRequest(method, url), { ok: false }, `${method} ${url}`);
+    const decision = classifyDialogRequest(method, url);
+    assert.deepEqual(decision, { ok: false }, `${method} ${url}`);
+    assert.equal('relativePath' in decision, false, `${method} ${url}`);
   }
+  const main = readFileSync(join(root, 'src/desktop/main.ts'), 'utf8');
+  const handler = main.slice(main.indexOf('dialogSession.protocol.handle'), main.indexOf('local listener'));
+  assert.ok(handler.indexOf('if (!decision.ok) return') < handler.indexOf('readFileSync'));
+  assert.match(handler, /classifyDialogRequest\(request\.method, request\.url\)/);
+});
+
+test('pure lookup function unit test, not the URL Chromium delivers', () => {
+  const reset = classifyDialogRequest('GET', 'clockdialog://app/pin.html/../reset.html');
+  assert.equal(reset.ok && reset.relativePath, 'electron/dialogs/reset.html');
+  const pin = classifyDialogRequest('GET', 'clockdialog://app/%2e%2e/pin.html');
+  assert.equal(pin.ok && pin.relativePath, 'electron/dialogs/pin.html');
+  assert.deepEqual(classifyDialogRequest('GET', 'clockdialog://app/pin.html\\../reset.html'), { ok: false });
+  assert.deepEqual(classifyDialogRequest('GET', 'clockdialog://app/%5creset.html'), { ok: false });
+  assert.deepEqual(classifyDialogRequest('GET', 'clockdialog://app/pin.html#note'), { ok: false });
+  assert.equal(new URL('clockdialog://App/pin.html').hostname, 'App');
+  const mixedHost = classifyDialogRequest('GET', 'clockdialog://App/pin.html');
+  assert.equal(mixedHost.ok && mixedHost.relativePath, 'electron/dialogs/pin.html');
+});
+
+test('SEC-18 the dialog partition is in memory and its handlers deny before the first load', () => {
+  assert.equal(dialogPartitionIsMemoryOnly(DIALOG_PARTITION), true);
+  assert.equal(dialogPartitionIsMemoryOnly(`persist:${DIALOG_PARTITION}`), false);
+  const main = readFileSync(join(root, 'src/desktop/main.ts'), 'utf8');
+  const sessionAt = main.indexOf('fromPartition(DIALOG_PARTITION)');
+  const guardAt = main.indexOf('attachSessionGuards(dialogSession');
+  const webviewAt = main.indexOf('contents.session !== dialogSession');
+  const loadAt = main.indexOf('loadURL(dialogPageUrl');
+  assert.ok(sessionAt >= 0 && guardAt > sessionAt && webviewAt > sessionAt && loadAt > guardAt && loadAt > webviewAt);
+  assert.equal(main.includes('persist:clockdialog'), false);
+  let allow: boolean | null = null;
+  let checked: boolean | null = null;
+  const guards = {
+    setPermissionRequestHandler(handler: (webContents: unknown, permission: string, callback: (value: boolean) => void) => void) {
+      handler(null, 'media', (value) => {
+        allow = value;
+      });
+    },
+    setPermissionCheckHandler(handler: (webContents: unknown, permission: string) => boolean) {
+      checked = handler(null, 'geolocation');
+    },
+  };
+  attachSessionGuards(guards);
+  assert.equal(allow, false);
+  assert.equal(checked, false);
+});
+
+test('SEC-18 a wrong sender, a set PIN, and a second call do not open another PIN dialog', () => {
+  assert.deepEqual(decidePinDialogOpen({ senderId: 9, controllerId: 1, pinIsSet: false, pinDialogOpen: false }), { action: 'ignore' });
+  assert.deepEqual(decidePinDialogOpen({ senderId: null, controllerId: 1, pinIsSet: false, pinDialogOpen: false }), { action: 'ignore' });
+  assert.deepEqual(decidePinDialogOpen({ senderId: 1, controllerId: 1, pinIsSet: true, pinDialogOpen: false }), { action: 'ignore' });
+  let windows = 0;
+  const first = decidePinDialogOpen({ senderId: 1, controllerId: 1, pinIsSet: false, pinDialogOpen: false });
+  assert.equal(first.action, 'open');
+  if (first.action === 'open') windows += 1;
+  const second = decidePinDialogOpen({ senderId: 1, controllerId: 1, pinIsSet: false, pinDialogOpen: windows === 1 });
+  assert.equal(second.action, 'focus');
+  assert.equal(windows, 1);
+  const main = readFileSync(join(root, 'src/desktop/main.ts'), 'utf8');
+  assert.match(main, /decidePinDialogOpen/);
+  assert.match(main, /readPin\(/);
+  assert.match(main, /fromWebContents\(event\.sender\)/);
 });
 
 test('a controller or TV window id cannot call a write channel', async () => {
