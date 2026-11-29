@@ -1,6 +1,6 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { defaultDataSnapshot, snapshotPath, type DataSnapshot } from './harness.js';
+import { assertReleaseReviewShots, defaultDataSnapshot, snapshotPath, type DataSnapshot } from './harness.js';
 
 export default function globalTeardown(): void {
   const file = snapshotPath(tmpdir());
@@ -10,4 +10,5 @@ export default function globalTeardown(): void {
   if (before.absent !== after.absent || before.mtimeMs !== after.mtimeMs || before.listing !== after.listing) {
     throw new Error('default data directory changed during the packaged run');
   }
+  assertReleaseReviewShots();
 }

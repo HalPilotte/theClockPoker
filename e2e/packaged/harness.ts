@@ -5,14 +5,21 @@ import { tmpdir, homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PNG } from 'pngjs';
 import { getCurrentFuseWire } from '@electron/fuses';
-import { fusesMatchAdr } from '../../dist/src/packaging/fuses.js';
-import { firstRunSmokeProblems } from '../../dist/src/packaging/first-run-smoke.js';
+import { fusesMatchAdr } from '../../src/packaging/fuses.ts';
+import { firstRunSmokeProblems } from '../../src/packaging/first-run-smoke.ts';
 
 export { firstRunSmokeProblems };
 import { chromium, type Browser, type BrowserContext, type Page, test as base, expect } from '@playwright/test';
 
 const REFUSED = new Set([5000, 7000, 20241, 20242, 20243, 20244, 20245]);
 const ARTIFACTS = join(process.cwd(), 'e2e/packaged/artifacts');
+const RELEASE_REVIEW_DIR = join(ARTIFACTS, 'release-review');
+const RELEASE_REVIEW_SHOTS = new Set([
+  '01-controller.png',
+  '02-display.png',
+  '03-high-hand-setup-saved.png',
+  '04-pin-modal.png',
+]);
 const ASSET_TYPES = new Set(['document', 'script', 'stylesheet', 'font', 'image', 'manifest']);
 const STDERR_NEEDLES = [
   'Uncaught Exception',
@@ -326,6 +333,29 @@ function imageStats(png: Buffer): { colors: number; stdev: number } {
   const mean = count ? sum / count : 0;
   const variance = count ? sumSquares / count - mean * mean : 0;
   return { colors: colors.size, stdev: Math.sqrt(Math.max(0, variance)) };
+}
+
+export async function releaseReviewShot(page: Page, name: string): Promise<void> {
+  if (process.env.THECLOCKPOKER_E2E_RELEASE_REVIEW !== '1') return;
+  if (!RELEASE_REVIEW_SHOTS.has(name)) throw new Error(`release review screenshot is not one of the four: ${name}`);
+  if (name === '03-high-hand-setup-saved.png') await page.locator('#list').scrollIntoViewIfNeeded();
+  if (name === '04-pin-modal.png') {
+    await page.getByRole('heading', { name: 'Set / Change Staff PIN' }).scrollIntoViewIfNeeded();
+    await page.locator('#entry').scrollIntoViewIfNeeded();
+  }
+  mkdirSync(RELEASE_REVIEW_DIR, { recursive: true });
+  const png = await page.screenshot();
+  writeFileSync(join(RELEASE_REVIEW_DIR, name), png);
+  const extras = readdirSync(RELEASE_REVIEW_DIR).filter((entry) => entry.toLowerCase().endsWith('.png') && !RELEASE_REVIEW_SHOTS.has(entry));
+  if (extras.length) throw new Error(`release review wrote an unexpected png: ${extras.join(', ')}`);
+}
+
+export function assertReleaseReviewShots(): void {
+  if (process.env.THECLOCKPOKER_E2E_RELEASE_REVIEW !== '1') return;
+  if (!existsSync(RELEASE_REVIEW_DIR)) throw new Error('release review screenshots are missing');
+  const pngs = readdirSync(RELEASE_REVIEW_DIR).filter((entry) => entry.toLowerCase().endsWith('.png')).sort();
+  const want = [...RELEASE_REVIEW_SHOTS].sort();
+  if (pngs.join('\n') !== want.join('\n')) throw new Error(`release review screenshots are ${pngs.join(', ') || 'absent'}`);
 }
 
 export function assertNotBlank(png: Buffer, label: string): void {
