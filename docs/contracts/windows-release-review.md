@@ -14,6 +14,8 @@ The workflow file is `.github/workflows/windows-release-review.yml`. It is not a
 
 The only trigger is `on: workflow_dispatch`. The file MUST NOT declare `pull_request`, `pull_request_target`, `push`, `workflow_call`, `workflow_run`, or `schedule`.
 
+Both `fetch` and `review` set `if: github.ref == 'refs/heads/main'`. A dispatch whose ref is not `refs/heads/main` runs neither job.
+
 This workflow is not a required status check on `main`. Adding it to the ruleset is outside this contract.
 
 ## WRR-2. Inputs
@@ -27,13 +29,15 @@ This workflow is not a required status check on `main`. Adding it to the ruleset
 | `expected_target` | The full commit SHA: 40 lowercase hex characters. |
 | `asset_name` | A single file name. No slash, no backslash, not empty, not `.` and not `..`. When the input is omitted, the default name applies. |
 
-The first step of `fetch` checks these formats and exits non-zero on a mismatch. That step performs no network call. No earlier step contacts the network.
+The first step of `fetch` checks every input's format and exits non-zero on a mismatch. That step reads the values from its own step `env`. It performs no network call. No earlier step contacts the network.
+
+No `run:` body contains `${{ inputs.` or `${{ github.event.inputs.`. A shell step receives an input only through that step's `env`, and the script quotes the variable. `with:` fields, the concurrency group, and artifact names may use `${{ inputs.* }}`.
 
 ## WRR-3. Permissions, secrets, and concurrency
 
 Top-level permissions are exactly `permissions: {}`. Each job declares its own. The file contains no `environment:` key.
 
-The file contains no `secrets.` reference other than `secrets.GITHUB_TOKEN`, and only the `fetch` job may contain that reference. Prefer `github.token`. There is no PAT and no new secret. The `release` environment is not used.
+The file contains no `secrets.` reference other than `secrets.GITHUB_TOKEN`, and that reference is allowed only as [WRR-4](#wrr-4-job-fetch) states. There is no PAT and no new secret. The `release` environment is not used. `github.token` and `secrets.GITHUB_TOKEN` do not appear in workflow-level `env`, job-level `env`, or inside a `run:` body.
 
 ```yaml
 concurrency:
@@ -51,18 +55,32 @@ Every third-party `uses:` is a full 40-character commit SHA, with the version ta
 
 `fetch` runs on `ubuntu-latest`. It does not execute the installer.
 
-It reads the release by id, with GET only:
+`fetch` has no `actions/checkout`. It does not run npm, node, or a script from the repository. The release GET, the two asset GETs, the draft and target checks, and the digest check are inline `run:` shell in the workflow file.
 
-- `GET /repos/${{ github.repository }}/releases/${{ inputs.release_id }}`
-- `GET /repos/${{ github.repository }}/releases/assets/<asset_id>` with `Accept: application/octet-stream`
+The calls are GET only:
 
-The job fails unless `draft` is true and `target_commitish` equals `expected_target`. It finds the asset whose name is `asset_name` and the asset whose name is `SHA256SUMS`, and it downloads both by asset id through the second call. It does not use `browser_download_url`.
+- `GET /repos/${{ github.repository }}/releases/<release_id>`
+- `GET /repos/${{ github.repository }}/releases/assets/<asset_id>` for the exe, with `Accept: application/octet-stream`
+- `GET /repos/${{ github.repository }}/releases/assets/<asset_id>` for `SHA256SUMS`, with `Accept: application/octet-stream`
 
-It computes the sha256 of the exe. That digest, the hex on the `SHA256SUMS` line for `asset_name`, and `expected_sha256` MUST be the same value. Compare the hex as lowercase. The line format is `sha256sum`: 64 hex characters, two spaces, then the file name. A missing line, a second line for that name, or a hex field that is not 64 hex characters fails the job.
+The release id and the asset ids come from step `env`, not from a `${{ inputs.` expression inside the `run:` body. The job fails unless `draft` is true and `target_commitish` equals `expected_target`. It finds the asset whose name is `asset_name` and the asset whose name is `SHA256SUMS`, and it downloads each by asset id. It does not use `browser_download_url`.
+
+An asset download follows GitHub's redirect and does not send the `Authorization` header to another host. The client is `gh api` or `curl -L`. `curl --location-trusted` is forbidden. That flag would forward the credential to the redirect host.
+
+`GH_TOKEN` is set only on the steps that make those GETs, and only as step-level `env`:
+
+```yaml
+env:
+  GH_TOKEN: ${{ github.token }}
+```
+
+The expression does not appear in a `run:` body, in job-level `env`, or in workflow-level `env`. A step that does not perform a GET does not receive `GH_TOKEN`.
+
+The digest check computes the sha256 of the exe. That digest, the hex on the `SHA256SUMS` line for `asset_name`, and `expected_sha256` MUST be the same value. Compare the hex as lowercase. The line format is `sha256sum`: 64 hex characters, two spaces, then the file name. A missing line, a second line for that name, or a hex field that is not 64 hex characters fails the job.
 
 The job summary records the release id, the tag, the target, the asset id, the asset size, and the digest.
 
-The job uploads the exe and `SHA256SUMS` as the artifact `draft-installer-${{ inputs.release_id }}` with `retention-days: 3`.
+The job uploads the exe and `SHA256SUMS` as the artifact `draft-installer-${{ inputs.release_id }}` with `retention-days: 3`. The artifact name is a `with:` field and may use `${{ inputs.release_id }}`.
 
 ## WRR-5. The file is read-only
 
@@ -74,14 +92,15 @@ In `.github/workflows/windows-release-review.yml`, the following are forbidden:
 - `gh` `-f` or `-F` fields.
 - `git push`.
 - `actions/upload-release-asset`, or any other action whose effect is to upload a release asset.
+- `curl --location-trusted`.
 
-The API calls are the two GETs in [WRR-4](#wrr-4-job-fetch). Another API call is a change under [WRR-20](#wrr-20-change-control).
+The API calls are the three GETs in [WRR-4](#wrr-4-job-fetch). Another API call is a change under [WRR-20](#wrr-20-change-control).
 
 ## WRR-6. Job `review`
 
 `review` runs on `windows-latest`, `needs: fetch`, with `permissions: contents: read`. The label stays `windows-latest`.
 
-The job does not reference `github.token` or `secrets.GITHUB_TOKEN`. Checkout and `actions/download-artifact` are the only steps that may use the Actions token. Checkout uses `ref: ${{ inputs.expected_target }}`.
+The job does not reference `github.token` or `secrets.GITHUB_TOKEN`. Checkout and `actions/download-artifact` are the only steps that may use the Actions token. Checkout sets `persist-credentials: false` and `ref: ${{ inputs.expected_target }}`. That `ref` is a `with:` field.
 
 The job downloads `draft-installer-<release_id>`, recomputes the sha256 of the exe, and fails unless that digest equals `expected_sha256`. This check runs before the installer is started.
 
@@ -95,7 +114,7 @@ The job runs `Get-AuthenticodeSignature` on the exe and writes the status to the
 
 ## WRR-8. Pre-approved permission raise
 
-GitHub shows a draft release only to a caller with push access, so `fetch` is expected to need `contents: write`. The workflow starts at `contents: read`. If a run shows the draft is invisible (HTTP 404), the only change is to raise the `fetch` job to `contents: write`. The pull request that does that records the run URL. [ADR 0002](../adr/0002-windows-release-review-on-hosted-runner.md) pre-approves that raise. It does not need a contract amendment. No other job's permissions change with it. The static test in [WRR-18](#wrr-18-static-test) accepts `contents: read` or `contents: write` on `fetch`, and accepts no other permission on that job.
+GitHub shows a draft release only to a caller with push access, so `fetch` is expected to need `contents: write`. The workflow starts at `contents: read`. If a run shows the draft is invisible (HTTP 404), the only change is to raise the `fetch` job to `contents: write`. The pull request that does that records the run URL. [ADR 0002](../adr/0002-windows-release-review-on-hosted-runner.md) pre-approves that raise. It does not need a contract amendment. No other job's permissions change with it. The static test in [WRR-18](#wrr-18-static-test) accepts `contents: read` or `contents: write` on `fetch`, and accepts no other permission on that job. The raise does not move `github.token`. It stays on the step-level `env` of the GET steps in [WRR-4](#wrr-4-job-fetch).
 
 ## WRR-9. Silent install
 
@@ -128,7 +147,7 @@ When `THECLOCKPOKER_E2E_RELEASE_REVIEW` is `1`, the click-through writes these f
 | `01-controller.png` | The controller. |
 | `02-display.png` | The display. |
 | `03-high-hand-setup-saved.png` | High Hand Setup after Save, with the saved state visible. |
-| `04-pin-modal.png` | The Set / Change Staff PIN modal, with the heading and the fields visible. |
+| `04-pin-modal.png` | The Set / Change Staff PIN dialog, with the heading and the fields visible. |
 
 When the variable is unset, that capture is off. The pull-request matrix does not set it, and that matrix stays as it is. If any of the four files is missing, `review` fails. The workflow text names each of the four files.
 
@@ -160,7 +179,12 @@ The implementation adds `test/windows-release-review-workflow.test.ts` in the sa
 
 - The trigger is `workflow_dispatch` only.
 - Top-level `permissions: {}`, job permissions as in [WRR-3](#wrr-3-permissions-secrets-and-concurrency) and [WRR-8](#wrr-8-pre-approved-permission-raise), and no `environment:` key.
-- No `secrets.` name other than `secrets.GITHUB_TOKEN`, and that name only inside `fetch`.
+- No `secrets.` name other than `secrets.GITHUB_TOKEN`. `github.token` and `secrets.GITHUB_TOKEN` appear only in step-level `env` of the `fetch` steps that make the GETs.
+- No `actions/checkout` step in `fetch`.
+- `persist-credentials: false` on `review`'s checkout.
+- No `run:` body contains `${{ inputs.` or `${{ github.event.inputs.`.
+- Both jobs carry `if: github.ref == 'refs/heads/main'`.
+- No `curl --location-trusted`.
 - GET only, and none of the release-mutation commands in [WRR-5](#wrr-5-the-file-is-read-only).
 - No `electron-builder`.
 - The required inputs, their required flags, and the `asset_name` default.
@@ -181,6 +205,8 @@ Reviewer passes the run only when all of these are true:
 - The digest in the job summary equals the digest Reviewer recorded.
 - The four screenshots show the screens named in [WRR-12](#wrr-12-screenshots).
 - Uninstall passed.
+- The run metadata `head_branch` is `main`.
+- The run metadata `head_sha` is a commit on `main` that contains the merged workflow, and the [WRR-18](#wrr-18-static-test) test is green on that commit.
 
 Reviewer records the run URL. That record is gate B PASS. Anything short of that is not a pass. Publish waits on that record and on Hal's go, as the runbook says.
 
