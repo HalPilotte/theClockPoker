@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>theClockPoker</title>
+  <meta name="description" content="theClockPoker is a desktop high-hand clock for a poker room. One computer runs the clock.">
+  <meta name="theme-color" content="#12161B">
+  <!--
+release-constants
+repo: https://github.com/HalPilotte/theClockPoker
+version: 0.1.0
+windows: theClockPoker-windows-x64.exe
+mac-arm64: theClockPoker-mac-arm64.dmg
+mac-x64: theClockPoker-mac-x64.dmg
+checksums: SHA256SUMS
+-->
+  <link rel="icon" href="icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#downloads">Skip to downloads</a>
+  <div class="page">
+    <header class="masthead">
+      <img src="icon-512.png" width="112" height="112" alt="theClockPoker app icon">
+      <h1>theClockPoker</h1>
+      <p class="version"><a href="https://github.com/HalPilotte/theClockPoker/releases">Version 0.1.0</a></p>
+    </header>
+    <main>
+      <p class="lead">theClockPoker is a desktop high-hand clock for a poker room. One computer runs the clock. A controller window is for staff, and a display window is for the TV. Staff share one PIN on that computer. There are no accounts.</p>
+
+      <section id="downloads" aria-labelledby="download-heading">
+        <h2 id="download-heading">Download</h2>
+        <ul class="downloads">
+          <li>
+            <a class="button" href="https://github.com/HalPilotte/theClockPoker/releases/latest/download/theClockPoker-windows-x64.exe">
+              <span class="button-label">Download for Windows</span>
+              <span class="button-file">theClockPoker-windows-x64.exe</span>
+            </a>
+          </li>
+          <li>
+            <a class="button" href="https://github.com/HalPilotte/theClockPoker/releases/latest/download/theClockPoker-mac-arm64.dmg">
+              <span class="button-label">Download for Mac (Apple Silicon)</span>
+              <span class="button-file">theClockPoker-mac-arm64.dmg</span>
+            </a>
+          </li>
+          <li>
+            <a class="button" href="https://github.com/HalPilotte/theClockPoker/releases/latest/download/theClockPoker-mac-x64.dmg">
+              <span class="button-label">Download for Mac (Intel)</span>
+              <span class="button-file">theClockPoker-mac-x64.dmg</span>
+            </a>
+          </li>
+        </ul>
+        <p class="links">
+          <a href="https://github.com/HalPilotte/theClockPoker/releases">All releases</a>
+          <a href="https://github.com/HalPilotte/theClockPoker/releases/latest/download/SHA256SUMS">SHA256SUMS</a>
+        </p>
+      </section>
+
+      <section aria-labelledby="check-heading">
+        <h2 id="check-heading">Check the download</h2>
+        <p>Check the download before you open it. <a href="https://github.com/HalPilotte/theClockPoker/releases/latest/download/SHA256SUMS">SHA256SUMS</a> lists each installer.</p>
+        <h3>macOS</h3>
+        <p>Check the one disk image you downloaded.</p>
+        <pre><code>grep -E '[ *]theClockPoker-mac-arm64\.dmg$' SHA256SUMS | shasum -a 256 -c -</code></pre>
+        <p>Expect exactly <code>theClockPoker-mac-arm64.dmg: OK</code>. Delete the file and stop on anything else.</p>
+        <pre><code>grep -E '[ *]theClockPoker-mac-x64\.dmg$' SHA256SUMS | shasum -a 256 -c -</code></pre>
+        <p>Expect exactly <code>theClockPoker-mac-x64.dmg: OK</code>. Delete the file and stop on anything else.</p>
+        <h3>Windows</h3>
+        <p>In PowerShell, from the folder that holds the installer and <a href="https://github.com/HalPilotte/theClockPoker/releases/latest/download/SHA256SUMS">SHA256SUMS</a>:</p>
+        <pre><code>Get-FileHash -Algorithm SHA256 .\theClockPoker-windows-x64.exe</code></pre>
+        <p>Get-FileHash prints uppercase hex. Compare it to the line for that file name without regard to case. If the digests differ, delete the file and stop.</p>
+      </section>
+
+      <section aria-labelledby="windows-heading">
+        <h2 id="windows-heading">Windows SmartScreen</h2>
+        <p>Windows x64. The installer is unsigned, so SmartScreen will warn. After the SHA-256 check, choose More info, then Run anyway. Leave SmartScreen on for the PC.</p>
+      </section>
+
+      <section aria-labelledby="mac-heading">
+        <h2 id="mac-heading">macOS Gatekeeper</h2>
+        <p>macOS Apple Silicon and macOS Intel are separate disk images. Each disk image is signed and notarized. Open the disk that matches the Mac. Gatekeeper should accept the app on a normal open. If macOS says the developer cannot be verified, stop. Do not use Open Anyway, and do not turn Gatekeeper off.</p>
+      </section>
+
+      <p class="updates">The app does not update itself. Download a newer release from the links above.</p>
+    </main>
+    <footer>
+      <nav aria-label="Project">
+        <a href="https://github.com/HalPilotte/theClockPoker">Source</a>
+        <a href="https://github.com/HalPilotte/theClockPoker/blob/main/LICENSE">MIT License</a>
+        <a href="https://github.com/HalPilotte/theClockPoker/blob/main/SECURITY.md">Security</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>
