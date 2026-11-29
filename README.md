@@ -34,7 +34,7 @@ The app does not update itself. Download a newer release from the links above.
 ## System requirements
 
 - Windows x64. The installer is unsigned, so SmartScreen will warn. After the SHA-256 check, choose More info, then Run anyway. Leave SmartScreen on for the PC.
-- macOS Apple silicon (arm64) and macOS Intel (x64). Each disk image is signed and notarized. Open the disk that matches the Mac. If macOS says the developer cannot be verified, stop. That copy is not a good release.
+- macOS Apple silicon (arm64) and macOS Intel (x64). The app inside each disk image is signed by the developer and notarized by Apple. Open the disk that matches the Mac. If macOS says the developer cannot be verified, stop. That copy is not a good release.
 
 ## First run
 
