@@ -95,6 +95,8 @@ test('windows release review workflow matches the contract', () => {
   assert.match(checkout?.text ?? '', /ref:\s*\$\{\{\s*inputs\.expected_target\s*\}\}/);
   assert.match(review, /actions\/setup-node@[0-9a-f]{40}/);
   assert.match(review, /node-version:\s*22/);
+  const setupNode = reviewSteps.find((step) => step.uses.includes('actions/setup-node'));
+  assert.match(setupNode?.text ?? '', /cache:\s*''/);
   assert.match(review, /npm ci --ignore-scripts/);
   assert.match(review, /npx playwright install chromium/);
   assert.match(review, /npm run test:e2e:packaged/);
@@ -110,9 +112,30 @@ test('windows release review workflow matches the contract', () => {
   assert.match(install?.run ?? '', /Remove-Item Env:GITHUB_TOKEN/);
   assert.match(install?.run ?? '', /Remove-Item Env:GH_TOKEN/);
   assert.match(install?.run ?? '', /Start-Process -FilePath \$exe -ArgumentList '\/S' -Wait -PassThru/);
-  assert.match(review, /InstallLocation/);
-  assert.match(review, /theClockPoker\.exe/);
-  assert.doesNotMatch(review, /Programs\\theClockPoker|AppData\\Local\\Programs/);
+  const resolve = reviewSteps.find((step) => step.name === 'Resolve the installed executable');
+  assert.ok(resolve);
+  const resolved = resolve?.run ?? '';
+  assert.match(resolved, /\[string\]\$props\.DisplayName -eq 'theClockPoker'/);
+  const hkcuAt = resolved.indexOf("Add-ClockMatches 'HKCU'");
+  const hklmAt = resolved.indexOf("Add-ClockMatches 'HKLM'");
+  assert.ok(hkcuAt >= 0 && hklmAt > hkcuAt);
+  assert.match(resolved, /if \(\$hkcu\.Count -gt 0\)/);
+  assert.match(resolved, /if \(\$chosen\.Count -ne 1\)/);
+  assert.equal(resolved.includes('^(?i)"([^"]*\\\\Uninstall theClockPoker\\.exe)"'), true);
+  assert.match(resolved, /Join-Path \$installDir 'theClockPoker\.exe'/);
+  assert.match(resolved, /Test-Path -LiteralPath \$installed -PathType Leaf/);
+  assert.match(resolved, /install directory does not contain theClockPoker\.exe/);
+  assert.equal(
+    resolved.includes("$recorded.TrimEnd('\\').ToLowerInvariant() -ne $installDir.TrimEnd('\\').ToLowerInvariant()"),
+    true,
+  );
+  assert.match(resolved, /InstallLocation cross-check: absent/);
+  assert.match(resolved, /hive: \$hive/);
+  assert.match(resolved, /key: \$\(\$entry\.Name\)/);
+  assert.match(resolved, /install dir: \$installDir/);
+  assert.doesNotMatch(yaml, /Programs\\theClockPoker/);
+  assert.doesNotMatch(yaml, /%LOCALAPPDATA%/);
+  assert.doesNotMatch(yaml, /Program Files/);
 
   const click = reviewSteps.find((step) => step.name === 'Packaged click-through');
   assert.match(click?.run ?? '', /Remove-Item Env:GITHUB_TOKEN/);
@@ -130,11 +153,20 @@ test('windows release review workflow matches the contract', () => {
   assert.match(uninstall?.text ?? '', /if:\s*always\(\)/);
   assert.match(uninstall?.run ?? '', /Remove-Item Env:GITHUB_TOKEN/);
   assert.match(uninstall?.run ?? '', /Remove-Item Env:GH_TOKEN/);
-  assert.match(uninstall?.run ?? '', /UninstallString/);
+  assert.match(uninstall?.env ?? '', /INSTALL_DIR:\s*\$\{\{\s*steps\.resolve\.outputs\.install_dir\s*\}\}/);
+  assert.match(uninstall?.env ?? '', /UNINSTALL_STRING:\s*\$\{\{\s*steps\.resolve\.outputs\.uninstall_string\s*\}\}/);
+  assert.match(uninstall?.env ?? '', /UNINSTALL_KEY:\s*\$\{\{\s*steps\.resolve\.outputs\.uninstall_key\s*\}\}/);
+  assert.match(uninstall?.run ?? '', /\$env:INSTALL_DIR/);
+  assert.match(uninstall?.run ?? '', /\$env:UNINSTALL_STRING/);
+  assert.match(uninstall?.run ?? '', /\$env:UNINSTALL_KEY/);
+  assert.doesNotMatch(uninstall?.text ?? '', /InstallLocation/);
+  assert.doesNotMatch(uninstall?.run ?? '', /Get-ItemProperty|Get-ChildItem|HKCU|HKLM/);
   assert.match(uninstall?.run ?? '', /\/S/);
   assert.match(uninstall?.run ?? '', /-Wait -PassThru/);
   assert.match(uninstall?.run ?? '', /install directory remains/);
   assert.match(uninstall?.run ?? '', /uninstall registry key remains/);
+  assert.match(uninstall?.run ?? '', /AddSeconds\(60\)/);
+  assert.match(uninstall?.run ?? '', /Start-Sleep -Seconds 2/);
   assert.match(uninstall?.run ?? '', /LOCALAPPDATA/);
 
   const uses = [...yaml.matchAll(/^\s*(?:-\s*)?uses:\s*(\S+)/gm)].map((match) => match[1] ?? '');
@@ -142,6 +174,27 @@ test('windows release review workflow matches the contract', () => {
   for (const use of uses) assert.match(use, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/, use);
   assert.doesNotMatch(yaml, /uses:\s*\S+@v\d/);
 });
+
+test('uninstall string parent is the install directory', () => {
+  assert.equal(installDirFromUninstallString('"D:\\Room\\Clock\\Uninstall theClockPoker.exe" /currentuser'), 'D:\\Room\\Clock');
+  assert.equal(installDirFromUninstallString('"D:\\Room\\Clock\\uninstall theclockpoker.EXE"'), 'D:\\Room\\Clock');
+  assert.equal(installDirFromUninstallString('D:\\Room\\Clock\\Uninstall theClockPoker.exe'), null);
+  assert.equal(installDirFromUninstallString('"D:\\Room\\Clock\\theClockPoker.exe"'), null);
+  assert.equal(installDirsEqual('D:\\Room\\Clock', 'd:\\room\\clock\\'), true);
+  assert.equal(installDirsEqual('D:\\Room\\Clock', 'D:\\Other'), false);
+});
+
+function installDirFromUninstallString(raw: string): string | null {
+  const match = /^"(.*\\Uninstall theClockPoker\.exe)"/i.exec(raw);
+  if (!match?.[1]) return null;
+  const slash = match[1].lastIndexOf('\\');
+  if (slash <= 0) return null;
+  return match[1].slice(0, slash);
+}
+
+function installDirsEqual(installDir: string, recorded: string): boolean {
+  return installDir.replace(/\\+$/, '').toLowerCase() === recorded.replace(/\\+$/, '').toLowerCase();
+}
 
 type Step = { name: string; text: string; env: string; run: string; uses: string };
 

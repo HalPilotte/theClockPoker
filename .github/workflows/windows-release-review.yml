@@ -280,41 +280,87 @@ jobs:
           if ($null -eq $proc.ExitCode -or $proc.ExitCode -ne 0) { exit 1 }
 
       - name: Resolve the installed executable
+        id: resolve
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          function Add-DisplayNameKeys([string]$Hive, [System.Collections.Generic.List[string]]$Into) {
+          function Add-ClockMatches([string]$Hive, [System.Collections.Generic.List[object]]$Into) {
             $base = "${Hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
             if (-not (Test-Path -LiteralPath $base)) { return }
             foreach ($item in @(Get-ChildItem -LiteralPath $base)) {
               $props = Get-ItemProperty -LiteralPath $item.PSPath
-              if ([string]$props.DisplayName -eq 'theClockPoker') { [void]$Into.Add($item.PSPath) }
+              if ([string]$props.DisplayName -eq 'theClockPoker') {
+                [void]$Into.Add([pscustomobject]@{
+                  Name = [string]$item.PSChildName
+                  Key = [string]$item.PSPath
+                  UninstallString = [string]$props.UninstallString
+                })
+              }
             }
           }
-          $hkcu = [System.Collections.Generic.List[string]]::new()
-          Add-DisplayNameKeys 'HKCU' $hkcu
-          if ($hkcu.Count -gt 1) { Write-Error 'HKCU has more than one theClockPoker uninstall entry'; exit 1 }
-          if ($hkcu.Count -eq 1) {
-            $key = $hkcu[0]
+          $hkcu = [System.Collections.Generic.List[object]]::new()
+          Add-ClockMatches 'HKCU' $hkcu
+          if ($hkcu.Count -gt 0) {
+            $chosen = $hkcu
+            $hive = 'HKCU'
           } else {
-            $hklm = [System.Collections.Generic.List[string]]::new()
-            Add-DisplayNameKeys 'HKLM' $hklm
-            if ($hklm.Count -gt 1) { Write-Error 'HKLM has more than one theClockPoker uninstall entry'; exit 1 }
-            if ($hklm.Count -ne 1) { Write-Error 'no theClockPoker uninstall entry'; exit 1 }
-            $key = $hklm[0]
+            $hklm = [System.Collections.Generic.List[object]]::new()
+            Add-ClockMatches 'HKLM' $hklm
+            $chosen = $hklm
+            $hive = 'HKLM'
           }
-          $props = Get-ItemProperty -LiteralPath $key
-          $location = [string]$props.InstallLocation
-          if ([string]::IsNullOrWhiteSpace($location)) { Write-Error 'uninstall entry has no InstallLocation'; exit 1 }
-          $installed = Join-Path $location 'theClockPoker.exe'
-          if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { Write-Error 'installed executable is not a file'; exit 1 }
+          if ($chosen.Count -ne 1) {
+            if ($chosen.Count -eq 0) { Write-Error 'no theClockPoker uninstall entry'; exit 1 }
+            Write-Error "expected exactly one theClockPoker uninstall entry in ${hive}, found $($chosen.Count)"
+            exit 1
+          }
+          $entry = $chosen[0]
+          $raw = [string]$entry.UninstallString
+          if ($raw -notmatch '^(?i)"([^"]*\\Uninstall theClockPoker\.exe)"') {
+            Write-Error 'UninstallString must start with a quoted path ending in \Uninstall theClockPoker.exe'
+            exit 1
+          }
+          $uninstaller = $Matches[1]
+          $installDir = Split-Path -Parent $uninstaller
+          if ([string]::IsNullOrWhiteSpace($installDir)) { Write-Error 'UninstallString has no install directory'; exit 1 }
+          $installed = Join-Path $installDir 'theClockPoker.exe'
+          if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) {
+            Write-Error 'install directory does not contain theClockPoker.exe'
+            exit 1
+          }
+          $recorded = $null
+          $crossPath = "${hive}:\Software\$($entry.Name)"
+          if (Test-Path -LiteralPath $crossPath) {
+            $crossProps = Get-ItemProperty -LiteralPath $crossPath
+            if ($null -ne $crossProps.PSObject.Properties['InstallLocation']) {
+              $text = [string]$crossProps.InstallLocation
+              if (-not [string]::IsNullOrWhiteSpace($text)) { $recorded = $text }
+            }
+          }
+          if ($null -eq $recorded) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'InstallLocation cross-check: absent'
+          } elseif ($recorded.TrimEnd('\').ToLowerInvariant() -ne $installDir.TrimEnd('\').ToLowerInvariant()) {
+            Write-Error 'InstallLocation does not equal the install directory'
+            exit 1
+          }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "hive: $hive"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "key: $($entry.Name)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "install dir: $installDir"
+          function Write-StepOutput([string]$Name, [string]$Value) {
+            $fence = "EOF_$Name"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "$Name<<$fence"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value $Value
+            Add-Content -Path $env:GITHUB_OUTPUT -Value $fence
+          }
+          Write-StepOutput 'install_dir' $installDir
+          Write-StepOutput 'uninstall_string' $raw
+          Write-StepOutput 'uninstall_key' ([string]$entry.Key)
           Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'wrr-installed-exe.txt') -Value $installed -NoNewline
-          Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'wrr-install-key.txt') -Value $key -NoNewline
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
+          cache: ''
 
       - name: Install dependencies
         shell: pwsh
@@ -381,18 +427,14 @@ jobs:
       - name: Uninstall
         if: always()
         shell: pwsh
+        env:
+          INSTALL_DIR: ${{ steps.resolve.outputs.install_dir }}
+          UNINSTALL_STRING: ${{ steps.resolve.outputs.uninstall_string }}
+          UNINSTALL_KEY: ${{ steps.resolve.outputs.uninstall_key }}
         run: |
           $ErrorActionPreference = 'Stop'
           Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
           Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
-          function Add-DisplayNameKeys([string]$Hive, [System.Collections.Generic.List[string]]$Into) {
-            $base = "${Hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
-            if (-not (Test-Path -LiteralPath $base)) { return }
-            foreach ($item in @(Get-ChildItem -LiteralPath $base)) {
-              $props = Get-ItemProperty -LiteralPath $item.PSPath
-              if ([string]$props.DisplayName -eq 'theClockPoker') { [void]$Into.Add($item.PSPath) }
-            }
-          }
           function Write-DataDirNote {
             $base = $env:LOCALAPPDATA
             if ([string]::IsNullOrWhiteSpace($base)) {
@@ -402,32 +444,18 @@ jobs:
             $present = Test-Path -LiteralPath (Join-Path $base 'theClockPoker')
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "LOCALAPPDATA theClockPoker present: $present"
           }
-          $hkcu = [System.Collections.Generic.List[string]]::new()
-          Add-DisplayNameKeys 'HKCU' $hkcu
-          if ($hkcu.Count -gt 1) { Write-Error 'HKCU has more than one theClockPoker uninstall entry'; exit 1 }
-          if ($hkcu.Count -eq 1) {
-            $key = $hkcu[0]
-          } else {
-            $hklm = [System.Collections.Generic.List[string]]::new()
-            Add-DisplayNameKeys 'HKLM' $hklm
-            if ($hklm.Count -gt 1) { Write-Error 'HKLM has more than one theClockPoker uninstall entry'; exit 1 }
-            if ($hklm.Count -eq 0) {
-              Write-DataDirNote
-              exit 0
-            }
-            $key = $hklm[0]
+          $installDir = [string]$env:INSTALL_DIR
+          $raw = [string]$env:UNINSTALL_STRING
+          $key = [string]$env:UNINSTALL_KEY
+          if ([string]::IsNullOrWhiteSpace($installDir) -or [string]::IsNullOrWhiteSpace($raw) -or [string]::IsNullOrWhiteSpace($key)) {
+            Write-DataDirNote
+            exit 0
           }
-          $props = Get-ItemProperty -LiteralPath $key
-          $location = [string]$props.InstallLocation
-          $raw = [string]$props.UninstallString
           if ($raw -match '^"([^"]+)"\s*(.*)$') {
             $uninstaller = $Matches[1]
             $extra = $Matches[2].Trim()
-          } elseif ($raw -match '^(\S+)$') {
-            $uninstaller = $Matches[1]
-            $extra = ''
           } else {
-            Write-Error 'UninstallString is not a quoted uninstaller path'
+            Write-Error 'resolved UninstallString is not a quoted path'
             exit 1
           }
           $argList = @()
@@ -437,9 +465,16 @@ jobs:
           if ($argList -notcontains '/S') { $argList += '/S' }
           $proc = Start-Process -FilePath $uninstaller -ArgumentList $argList -Wait -PassThru
           if ($null -eq $proc.ExitCode -or $proc.ExitCode -ne 0) { exit 1 }
-          if (Test-Path -LiteralPath $key) { Write-Error 'uninstall registry key remains'; exit 1 }
-          if ([string]::IsNullOrWhiteSpace($location) -or (Test-Path -LiteralPath $location)) {
-            Write-Error 'install directory remains'
-            exit 1
+          $deadline = (Get-Date).AddSeconds(60)
+          while ($true) {
+            $keyRemains = Test-Path -LiteralPath $key
+            $dirRemains = Test-Path -LiteralPath $installDir
+            if (-not $keyRemains -and -not $dirRemains) { break }
+            if ((Get-Date).AddSeconds(2) -gt $deadline) {
+              if ($keyRemains) { Write-Error 'uninstall registry key remains after 60s'; exit 1 }
+              Write-Error 'install directory remains after 60s'
+              exit 1
+            }
+            Start-Sleep -Seconds 2
           }
           Write-DataDirNote
