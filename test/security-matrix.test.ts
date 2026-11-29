@@ -424,6 +424,56 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     }
   });
 
+  test('a stolen probe port does not stop SEC-5 from binding an ephemeral port', async () => {
+    const net = await import('node:net');
+    const held: Array<ReturnType<typeof createNetServer>> = [];
+    const original = net.Server.prototype.close;
+    net.Server.prototype.close = function (this: import('node:net').Server, callback?: (error?: Error) => void) {
+      const address = this.address();
+      const port = address && typeof address === 'object' ? address.port : 0;
+      return original.call(this, () => {
+        if (port === 0) {
+          callback?.();
+          return;
+        }
+        const holder = net.createServer();
+        held.push(holder);
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          callback?.();
+        };
+        holder.once('error', finish);
+        holder.listen(port, '127.0.0.1', finish);
+      });
+    } as typeof original;
+    const release = async () => {
+      net.Server.prototype.close = original;
+      await Promise.all(held.splice(0).map((server) => new Promise<void>((done) => {
+        server.close(() => done());
+      })));
+    };
+    try {
+      const fx = await boot();
+      try {
+        const local = fx.handle.local.server.address();
+        const tunnel = fx.handle.tunnel.server.address();
+        assert.equal(local && typeof local === 'object' ? local.port : 0, fx.ports.localPort);
+        assert.equal(tunnel && typeof tunnel === 'object' ? tunnel.port : 0, fx.ports.tunnelPort);
+        assert.notEqual(fx.ports.localPort, 0);
+        assert.notEqual(fx.ports.tunnelPort, 0);
+        const page = await call(fx.ports.localPort, 'GET', '/display', { host: localHost(fx) });
+        assert.equal(page.status, 200);
+      } finally {
+        await release();
+        await fx.cleanup();
+      }
+    } finally {
+      await release();
+    }
+  });
+
   test('SEC-6 session cookies are listener-specific and bound to the JWT sub', async () => {
     const fx = await boot();
     const nowSec = () => Math.floor(fx.nowMs / 1000);
@@ -805,7 +855,6 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     const binary = join(dir, 'cloudflared');
     const bytes = Buffer.from('sec13-fixture');
     writeFileSync(binary, bytes);
-    const ports = await threePorts();
     const fake = fakeSpawn();
     const logs: string[] = [];
     const timers: Array<{ ms: number; run: () => void }> = [];
@@ -813,13 +862,14 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     try {
       desktop = createDesktopServers({
         dataDir: dir,
-        localPort: ports.local,
-        tunnelPort: ports.tunnel,
+        localPort: 0,
+        tunnelPort: 0,
         publicHosts: ['clock.example.com'],
         sleep: async () => {},
         log: { info() {}, warn() {}, error() {} },
       });
       await desktop.listen();
+      const localPort = boundPorts(desktop).localPort;
       const idle = createCloudflaredSupervisor({
         binaryPath: binary,
         dataDir: dir,
@@ -832,7 +882,7 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
       });
       idle.sync();
       assert.equal(fake.calls.length, 0);
-      const display = await call(ports.local, 'GET', '/display', { host: `127.0.0.1:${ports.local}` });
+      const display = await call(localPort, 'GET', '/display', { host: `127.0.0.1:${localPort}` });
       assert.equal(display.status, 200, display.body.slice(0, 80));
 
       const running = createCloudflaredSupervisor({
@@ -875,7 +925,7 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
       assertNoMetrics();
       fake.children[0]?.exit();
       assert.equal(desktop.local.server.listening, true);
-      const after = await call(ports.local, 'GET', '/display', { host: `127.0.0.1:${ports.local}` });
+      const after = await call(localPort, 'GET', '/display', { host: `127.0.0.1:${localPort}` });
       assert.equal(after.status, 200);
       const signals: Array<NodeJS.Signals | undefined> = [];
       const child = fake.children[1] ?? fake.children[0];
@@ -1000,60 +1050,79 @@ type Boot = {
   cleanup: () => Promise<void>;
 };
 
+function boundPorts(handle: DesktopHandle): { localPort: number; tunnelPort: number; lanPort: number } {
+  const local = handle.local.server.address();
+  const tunnel = handle.tunnel.server.address();
+  if (!local || typeof local !== 'object' || !tunnel || typeof tunnel !== 'object' || local.port === 0 || tunnel.port === 0) {
+    throw new Error('listeners did not bind an ephemeral port');
+  }
+  return { localPort: local.port, tunnelPort: tunnel.port, lanPort: 0 };
+}
+
 async function boot(options?: { displayPublic?: boolean }): Promise<Boot> {
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-sec-'));
-  const ports = await threePorts();
   const jwks = await listenJwks([generated.jwk]);
   const sleeps: number[] = [];
   const logs: string[] = [];
   const clock = { nowMs: Date.parse('2026-11-26T12:00:00Z') };
-  const handle = createDesktopServers({
-    dataDir: dir,
-    ...ports,
-    publicHosts: ['clock.example.com'],
-    sleep: async (ms) => {
-      sleeps.push(ms);
-    },
-    log: {
-      info: (message) => logs.push(message),
-      warn: (message) => logs.push(message),
-      error: (message) => logs.push(message),
-    },
-    jwksUrlFor: () => jwks.url,
-    accessNow: () => clock.nowMs,
-  });
-  handle.setPin(PIN);
-  writeTunnelFields(configFile(dir), {
-    teamDomain: 'theclockpoker',
-    audienceTag: AUD,
-    displayPublic: options?.displayPublic === true,
-  });
-  handle.reloadTunnelConfig();
-  await handle.listen();
-  return {
-    dir,
-    handle,
-    ports,
-    sleeps,
-    logs,
-    get nowMs() {
-      return clock.nowMs;
-    },
-    set nowMs(value: number) {
-      clock.nowMs = value;
-    },
-    hits: jwks.hits,
-    jwksUrl: jwks.url,
-    setKeys: jwks.setKeys,
-    setStatus: jwks.setStatus,
-    hold: jwks.hold,
-    release: jwks.release,
-    async cleanup() {
-      await handle.close();
-      await jwks.close();
-      rmSync(dir, { recursive: true, force: true });
-    },
-  };
+  let handle: DesktopHandle | null = null;
+  try {
+    handle = createDesktopServers({
+      dataDir: dir,
+      localPort: 0,
+      tunnelPort: 0,
+      publicHosts: ['clock.example.com'],
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      log: {
+        info: (message) => logs.push(message),
+        warn: (message) => logs.push(message),
+        error: (message) => logs.push(message),
+      },
+      jwksUrlFor: () => jwks.url,
+      accessNow: () => clock.nowMs,
+    });
+    handle.setPin(PIN);
+    writeTunnelFields(configFile(dir), {
+      teamDomain: 'theclockpoker',
+      audienceTag: AUD,
+      displayPublic: options?.displayPublic === true,
+    });
+    handle.reloadTunnelConfig();
+    await handle.listen();
+    const ports = boundPorts(handle);
+    const running = handle;
+    return {
+      dir,
+      handle: running,
+      ports,
+      sleeps,
+      logs,
+      get nowMs() {
+        return clock.nowMs;
+      },
+      set nowMs(value: number) {
+        clock.nowMs = value;
+      },
+      hits: jwks.hits,
+      jwksUrl: jwks.url,
+      setKeys: jwks.setKeys,
+      setStatus: jwks.setStatus,
+      hold: jwks.hold,
+      release: jwks.release,
+      async cleanup() {
+        await running.close();
+        await jwks.close();
+        rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    await handle?.close();
+    await jwks.close();
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function dialogs(
@@ -1371,20 +1440,32 @@ function assertNoMetrics(): void {
 }
 
 async function threePorts(): Promise<{ local: number; tunnel: number; lan: number; localPort: number; tunnelPort: number; lanPort: number }> {
-  const take = () =>
-    new Promise<number>((resolvePromise, reject) => {
+  const servers: Array<ReturnType<typeof createNetServer>> = [];
+  const open = () =>
+    new Promise<void>((resolvePromise, reject) => {
       const server = createNetServer();
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address();
-        const port = address && typeof address === 'object' ? address.port : 0;
-        server.close(() => resolvePromise(port));
-      });
+      servers.push(server);
       server.on('error', reject);
+      server.listen(0, '127.0.0.1', () => resolvePromise());
     });
-  const local = await take();
-  const tunnel = await take();
-  const lan = await take();
-  return { local, tunnel, lan, localPort: local, tunnelPort: tunnel, lanPort: lan };
+  try {
+    await open();
+    await open();
+    await open();
+    const ports = servers.map((server) => {
+      const address = server.address();
+      return address && typeof address === 'object' ? address.port : 0;
+    });
+    if (ports.some((port) => port === 0) || new Set(ports).size !== ports.length) {
+      throw new Error('listeners did not bind three distinct ephemeral ports');
+    }
+    const local = ports[0] ?? 0;
+    const tunnel = ports[1] ?? 0;
+    const lan = ports[2] ?? 0;
+    return { local, tunnel, lan, localPort: local, tunnelPort: tunnel, lanPort: lan };
+  } finally {
+    await Promise.all(servers.map((server) => new Promise<void>((done) => server.close(() => done()))));
+  }
 }
 
 function guardSession(): { session: GuardSession; requestAllow: boolean | null; checkResult: boolean | null } {

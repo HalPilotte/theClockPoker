@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
-import { createServer } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,17 +8,18 @@ import { APP_ROUTES, createDesktopServers, type DesktopHandle } from '../src/ser
 
 test('the tunnel listener rejects every route until access exists and does not share sessions', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-tunnel-'));
-  const ports = await threePorts();
   let running: DesktopHandle | null = null;
   try {
     running = createDesktopServers({
       dataDir: dir,
-      ...ports,
+      localPort: 0,
+      tunnelPort: 0,
       publicHosts: ['clock.example.com'],
       sleep: async () => {},
       log: { info() {}, warn() {}, error() {} },
     });
     await running.listen();
+    const ports = listeningPorts(running);
     assert.notEqual(running.sessions.local, running.sessions.tunnel);
     assert.notEqual(running.lockouts.local, running.lockouts.tunnel);
     running.setPin('135790');
@@ -129,16 +129,11 @@ function call(
   });
 }
 
-async function threePorts(): Promise<{ localPort: number; tunnelPort: number; lanPort: number }> {
-  const take = () =>
-    new Promise<number>((resolve, reject) => {
-      const server = createServer();
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address();
-        const port = address && typeof address === 'object' ? address.port : 0;
-        server.close(() => resolve(port));
-      });
-      server.on('error', reject);
-    });
-  return { localPort: await take(), tunnelPort: await take(), lanPort: await take() };
+function listeningPorts(handle: DesktopHandle): { localPort: number; tunnelPort: number } {
+  const local = handle.local.server.address();
+  const tunnel = handle.tunnel.server.address();
+  if (!local || typeof local !== 'object' || !tunnel || typeof tunnel !== 'object' || local.port === 0 || tunnel.port === 0) {
+    throw new Error('listeners did not bind an ephemeral port');
+  }
+  return { localPort: local.port, tunnelPort: tunnel.port };
 }
