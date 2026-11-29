@@ -16,7 +16,12 @@ export type AtomicHooks = {
  * (O_CREAT|O_EXCL, mode 0600 at creation), then write, fsync, and rename.
  * The mode is set at creation. It is not changed afterward.
  */
-export function atomicWriteFile(target: string, data: string | Buffer, hooks?: AtomicHooks): void {
+export function atomicWriteFile(
+  target: string,
+  data: string | Buffer,
+  hooks?: AtomicHooks,
+  platform: NodeJS.Platform = process.platform,
+): void {
   const dir = dirname(target);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = join(dir, `.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`);
@@ -49,12 +54,7 @@ export function atomicWriteFile(target: string, data: string | Buffer, hooks?: A
     hooks?.afterTempSync?.();
     fs.renameSync(tmp, target);
     renamed = true;
-    const dirfd = fs.openSync(dir, 'r');
-    try {
-      fs.fsyncSync(dirfd);
-    } finally {
-      fs.closeSync(dirfd);
-    }
+    syncParentDirectory(dir, platform);
   } catch (error) {
     if (opened) {
       try {
@@ -71,5 +71,26 @@ export function atomicWriteFile(target: string, data: string | Buffer, hooks?: A
       }
     }
     throw error;
+  }
+}
+
+/**
+ * Durability for the rename. The file fd was already fsynced.
+ * Windows can't open a directory for fsync, so that step is skipped there.
+ * Any error from the directory fsync, including EPERM, still fails the write
+ * on every other OS.
+ */
+export function syncParentDirectory(
+  dir: string,
+  platform: NodeJS.Platform = process.platform,
+  io: Pick<typeof fs, 'openSync' | 'fsyncSync' | 'closeSync'> = fs,
+): void {
+  // Windows can't open a directory for fsync.
+  if (platform === 'win32') return;
+  const dirfd = io.openSync(dir, 'r');
+  try {
+    io.fsyncSync(dirfd);
+  } finally {
+    io.closeSync(dirfd);
   }
 }

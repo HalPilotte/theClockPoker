@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-14, windows-latest]
+        runner: [macos-15, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -85,7 +85,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ matrix.runner }}" = "macos-14" ]; then
+          if [ "${{ matrix.runner }}" = "macos-15" ]; then
             node scripts/fetch-cloudflared.mjs --arch darwin-arm64 --out build/cloudflared/cloudflared
           else
             node scripts/fetch-cloudflared.mjs --arch win32-x64 --out build/cloudflared/cloudflared.exe
@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           unset THECLOCKPOKER_RELEASE CSC_LINK CSC_KEY_PASSWORD CSC_NAME APPLE_API_KEY || true
-          if [ "${{ matrix.runner }}" = "macos-14" ]; then
+          if [ "${{ matrix.runner }}" = "macos-15" ]; then
             export BUILD_TARGET=darwin BUILD_ARCH=arm64
             node scripts/electron-builder-run.mjs --dir-pack -- --mac --arm64 --dir
             info="$(codesign -dv --verbose=4 out/mac-arm64/theClockPoker.app 2>&1 || true)"
