@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
+import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { assertSchemaNotNewer, openSchemaCopy } from '../src/db.js';
 import { openDesktopDatabase } from '../src/desktop/database.js';
@@ -88,11 +89,41 @@ test('a sidecar that cannot be copied does not leave a schema temp dir', () => {
   db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run('001_init.sql', '2026-11-28T00:00:00.000Z');
   db.close();
   mkdirSync(join(dir, 'clock.db-wal'));
-  const before = schemaTempDirs();
   try {
-    assert.throws(() => assertSchemaNotNewer(file, dir));
-    const added = [...schemaTempDirs()].filter((name) => !before.has(name));
-    assert.deepEqual(added, []);
+    withPrivateTempDir((privateTmp) => {
+      assert.throws(() => assertSchemaNotNewer(file, dir));
+      assert.deepEqual(
+        readdirSync(privateTmp).filter((name) => name.startsWith('theclockpoker-schema-')),
+        [],
+      );
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a schema temp dir created concurrently in the shared temp dir is not a leftover from the failed copy', async () => {
+  const sharedTmp = tmpdir();
+  const dir = mkdtempSync(join(sharedTmp, 'theclockpoker-schema-eisdir-'));
+  const file = join(dir, 'clock.db');
+  const db = new Database(file);
+  db.exec('CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT NOT NULL)');
+  db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run('001_init.sql', '2026-11-28T00:00:00.000Z');
+  db.close();
+  mkdirSync(join(dir, 'clock.db-wal'));
+  try {
+    await withSchemaDirCreator(sharedTmp, (create) => {
+      withPrivateTempDir((privateTmp) => {
+        const created = create();
+        assert.equal(dirname(created), sharedTmp);
+        assert.ok(basename(created).startsWith('theclockpoker-schema-'));
+        assert.throws(() => assertSchemaNotNewer(file, dir));
+        assert.deepEqual(
+          readdirSync(privateTmp).filter((name) => name.startsWith('theclockpoker-schema-')),
+          [],
+        );
+      });
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -142,6 +173,67 @@ test('an existing database without the migration still takes the pre-migration b
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const SCHEMA_DIR_CREATOR = `
+const { workerData } = require('node:worker_threads');
+const { mkdtempSync } = require('node:fs');
+const { join } = require('node:path');
+const flag = new Int32Array(workerData.sab);
+Atomics.store(flag, 0, 1);
+Atomics.notify(flag, 0);
+Atomics.wait(flag, 1, 0);
+const created = mkdtempSync(join(workerData.sharedTmp, 'theclockpoker-schema-'));
+workerData.port.postMessage(created);
+Atomics.store(flag, 2, 1);
+Atomics.notify(flag, 2);
+`;
+
+async function withSchemaDirCreator(sharedTmp: string, run: (create: () => string) => void): Promise<void> {
+  const flag = new Int32Array(new SharedArrayBuffer(12));
+  const { port1, port2 } = new MessageChannel();
+  const worker = new Worker(SCHEMA_DIR_CREATOR, {
+    eval: true,
+    workerData: { sab: flag.buffer, sharedTmp, port: port2 },
+    transferList: [port2],
+  });
+  let created: string | undefined;
+  try {
+    if (Atomics.wait(flag, 0, 0, 5000) === 'timed-out') {
+      throw new Error('schema temp creator did not start');
+    }
+    run(() => {
+      Atomics.store(flag, 1, 1);
+      Atomics.notify(flag, 1);
+      if (Atomics.wait(flag, 2, 0, 5000) === 'timed-out') {
+        throw new Error('schema temp creator did not finish');
+      }
+      const received = receiveMessageOnPort(port1);
+      if (received === undefined || typeof received.message !== 'string') {
+        throw new Error('schema temp creator sent no path');
+      }
+      created = received.message;
+      return created;
+    });
+  } finally {
+    await worker.terminate();
+    port1.close();
+    if (created !== undefined) rmSync(created, { recursive: true, force: true });
+  }
+}
+
+function withPrivateTempDir(run: (privateTmp: string) => void): void {
+  const privateTmp = mkdtempSync(join(tmpdir(), 'theclockpoker-tmpdir-'));
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = privateTmp;
+  try {
+    assert.equal(tmpdir(), privateTmp);
+    run(privateTmp);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    rmSync(privateTmp, { recursive: true, force: true });
+  }
+}
 
 function schemaTempDirs(): Set<string> {
   return new Set(readdirSync(tmpdir()).filter((name) => name.startsWith('theclockpoker-schema-')));
