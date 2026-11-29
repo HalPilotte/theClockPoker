@@ -128,7 +128,13 @@ Start-Process -FilePath <exe> -ArgumentList '/S' -Wait -PassThru
 
 ## WRR-10. Installed path
 
-Resolve the installed exe from the Uninstall registry. Search HKCU, then HKLM. Use the entry whose DisplayName is `theClockPoker`. The exe path is that entry's InstallLocation joined with `theClockPoker.exe`. If HKCU has such an entry, do not also take one from HKLM. If the hive that is used has more than one entry with that DisplayName, the job fails. If no entry exists, or the joined path is not a file, the job fails. The workflow does not hardcode an install path.
+Find the Uninstall entries whose `DisplayName` is `theClockPoker`. Search `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` first, then the same key under HKLM. Exactly one entry must match. Zero matches, or more than one match, fails the job.
+
+electron-builder's NSIS installer does not write `InstallLocation` on that entry. The install directory is read from that entry's `UninstallString`. The value must begin with a double-quoted path. The quoted path must end with `\Uninstall theClockPoker.exe`. The install directory is that path's parent. Anything else fails. The directory must contain `theClockPoker.exe`. That file is the installed exe.
+
+Cross-check the same hive at `Software\<the matched entry's key name>`. If that key has an `InstallLocation` value, it must equal the install directory. The compare ignores case and a trailing backslash. A value that does not match fails the job. If that value is absent, the job writes `InstallLocation cross-check: absent` to the summary and continues.
+
+No hardcoded or default path is used. The summary records the hive, the key name, and the install directory.
 
 ## WRR-11. Click-through
 
@@ -217,3 +223,5 @@ An edit to permissions, to triggers, or to the `fetch` job's API calls requires 
 ## WRR-21. Limits
 
 The `review` runner is `windows-latest`, which is Windows Server, not a consumer Windows 10 or Windows 11 PC. The run does not exercise SmartScreen or Defender prompts for the unsigned exe. Gate B proves install, launch, click-through, and uninstall of these exact bytes. It proves nothing further.
+
+2026-11-29: WRR-10 reads the install directory from UninstallString (electron-builder 26 does not write InstallLocation on the Uninstall entry).
