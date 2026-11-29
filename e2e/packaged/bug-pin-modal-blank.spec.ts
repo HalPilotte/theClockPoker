@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { assertNotBlank, expect, test } from './harness.js';
+import { assertNotBlank, expect, releaseReviewShot, test } from './harness.js';
 
 test('bug-pin-modal-blank', async ({ app }) => {
   const dialog = await app.openMenu('Security', 'Set / Change Staff PIN');
@@ -13,5 +13,6 @@ test('bug-pin-modal-blank', async ({ app }) => {
   const text = (await dialog.locator('body').innerText()).trim();
   expect(text.length).toBeGreaterThan(0);
   assertNotBlank(await app.shoot(dialog), 'Set / Change Staff PIN');
+  await releaseReviewShot(dialog, '04-pin-modal.png');
   expect(existsSync(join(app.dataDir, 'config.json'))).toBe(false);
 });

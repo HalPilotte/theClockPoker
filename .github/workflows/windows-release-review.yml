@@ -1,0 +1,445 @@
+name: windows-release-review
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Numeric id of the draft release
+        required: true
+        type: string
+      expected_sha256:
+        description: 64 lowercase hex digest of the Windows exe
+        required: true
+        type: string
+      expected_target:
+        description: Full commit SHA the draft targets
+        required: true
+        type: string
+      asset_name:
+        description: Installer file name on the draft
+        required: false
+        type: string
+        default: theClockPoker-windows-x64.exe
+
+permissions: {}
+
+concurrency:
+  group: windows-release-review-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check input formats
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          EXPECTED_TARGET: ${{ inputs.expected_target }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$RELEASE_ID" | grep -Eq '^[0-9]+$'; then
+            echo 'release_id must be one or more digits' >&2
+            exit 1
+          fi
+          if ! printf '%s' "$EXPECTED_SHA256" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo 'expected_sha256 must be 64 lowercase hex characters' >&2
+            exit 1
+          fi
+          if ! printf '%s' "$EXPECTED_TARGET" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo 'expected_target must be 40 lowercase hex characters' >&2
+            exit 1
+          fi
+          case "$ASSET_NAME" in
+            ''|'.'|'..')
+              echo 'asset_name must be a single file name' >&2
+              exit 1
+              ;;
+          esac
+          case "$ASSET_NAME" in
+            *'/'*)
+              echo 'asset_name must be a single file name' >&2
+              exit 1
+              ;;
+          esac
+          backslash=$(printf '\\')
+          case "$ASSET_NAME" in
+            *"$backslash"*)
+              echo 'asset_name must be a single file name' >&2
+              exit 1
+              ;;
+          esac
+          case "$ASSET_NAME" in
+            *$'\n'*|*$'\r'*)
+              echo 'asset_name must be a single file name' >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Read the draft and download its assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          EXPECTED_TARGET: ${{ inputs.expected_target }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          set -euo pipefail
+          json="$RUNNER_TEMP/wrr-release.json"
+          gh api --method GET "/repos/${REPO}/releases/${RELEASE_ID}" > "$json"
+          draft=$(jq -r '.draft' "$json")
+          if [ "$draft" != 'true' ]; then
+            echo 'release is not a draft' >&2
+            exit 1
+          fi
+          target=$(jq -r '.target_commitish' "$json")
+          if [ "$target" != "$EXPECTED_TARGET" ]; then
+            echo 'target_commitish does not match expected_target' >&2
+            exit 1
+          fi
+          tag=$(jq -r '.tag_name' "$json")
+          case "$tag" in
+            *$'\n'*|*$'\r'*)
+              echo 'release tag is not a single line' >&2
+              exit 1
+              ;;
+          esac
+          exe_count=$(jq --arg name "$ASSET_NAME" '[.assets[] | select(.name == $name)] | length' "$json")
+          sums_count=$(jq '[.assets[] | select(.name == "SHA256SUMS")] | length' "$json")
+          if [ "$exe_count" != '1' ] || [ "$sums_count" != '1' ]; then
+            echo 'draft must have one installer asset and one SHA256SUMS asset' >&2
+            exit 1
+          fi
+          exe_id=$(jq -r --arg name "$ASSET_NAME" '.assets[] | select(.name == $name) | .id' "$json")
+          exe_size=$(jq -r --arg name "$ASSET_NAME" '.assets[] | select(.name == $name) | .size' "$json")
+          sums_id=$(jq -r '.assets[] | select(.name == "SHA256SUMS") | .id' "$json")
+          case "$exe_id" in
+            ''|*[!0-9]*) echo 'installer asset id is not numeric' >&2; exit 1 ;;
+          esac
+          case "$sums_id" in
+            ''|*[!0-9]*) echo 'SHA256SUMS asset id is not numeric' >&2; exit 1 ;;
+          esac
+          case "$exe_size" in
+            ''|*[!0-9]*) echo 'installer asset size is not numeric' >&2; exit 1 ;;
+          esac
+          mkdir -p draft-installer
+          curl --fail --silent --show-error --location \
+            --header 'Accept: application/octet-stream' \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --output "draft-installer/${ASSET_NAME}" \
+            "https://api.github.com/repos/${REPO}/releases/assets/${exe_id}"
+          curl --fail --silent --show-error --location \
+            --header 'Accept: application/octet-stream' \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --output 'draft-installer/SHA256SUMS' \
+            "https://api.github.com/repos/${REPO}/releases/assets/${sums_id}"
+          meta="$RUNNER_TEMP/wrr-release.meta"
+          printf 'tag=%s\n' "$tag" > "$meta"
+          printf 'target=%s\n' "$target" >> "$meta"
+          printf 'exe_id=%s\n' "$exe_id" >> "$meta"
+          printf 'exe_size=%s\n' "$exe_size" >> "$meta"
+
+      - name: Check the installer digest
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          set -euo pipefail
+          file="draft-installer/${ASSET_NAME}"
+          digest=$(sha256sum "$file" | awk 'NR == 1 { print $1 }' | tr 'A-F' 'a-f')
+          if ! printf '%s' "$digest" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo 'computed digest is not 64 hex characters' >&2
+            exit 1
+          fi
+          matches=0
+          sum_hex=''
+          while IFS= read -r line || [ -n "$line" ]; do
+            line=${line%$'\r'}
+            hex=${line%% *}
+            rest=${line#"$hex"}
+            if [ "$rest" != "  ${ASSET_NAME}" ]; then
+              continue
+            fi
+            if ! printf '%s' "$hex" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+              echo 'SHA256SUMS hex is not 64 hex characters' >&2
+              exit 1
+            fi
+            matches=$((matches + 1))
+            sum_hex=$(printf '%s' "$hex" | tr 'A-F' 'a-f')
+          done < draft-installer/SHA256SUMS
+          if [ "$matches" -ne 1 ]; then
+            echo 'SHA256SUMS must contain one line for the installer' >&2
+            exit 1
+          fi
+          if [ "$digest" != "$sum_hex" ] || [ "$digest" != "$EXPECTED_SHA256" ]; then
+            echo 'installer digest does not match SHA256SUMS and expected_sha256' >&2
+            exit 1
+          fi
+          tag=''
+          target=''
+          exe_id=''
+          exe_size=''
+          while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+              tag=*) tag=${line#tag=} ;;
+              target=*) target=${line#target=} ;;
+              exe_id=*) exe_id=${line#exe_id=} ;;
+              exe_size=*) exe_size=${line#exe_size=} ;;
+            esac
+          done < "$RUNNER_TEMP/wrr-release.meta"
+          {
+            echo "release_id: $RELEASE_ID"
+            echo "tag: $tag"
+            echo "target: $target"
+            echo "asset_id: $exe_id"
+            echo "asset_size: $exe_size"
+            echo "digest: $digest"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: draft-installer-${{ inputs.release_id }}
+          path: draft-installer
+          retention-days: 3
+          if-no-files-found: error
+
+  review:
+    needs: fetch
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.expected_target }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: draft-installer-${{ inputs.release_id }}
+          path: draft-installer
+
+      - name: Recompute the installer digest
+        shell: pwsh
+        env:
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = $env:ASSET_NAME
+          $expected = $env:EXPECTED_SHA256
+          if ([string]::IsNullOrEmpty($name) -or $name -eq '.' -or $name -eq '..' -or $name.Contains('/') -or $name.Contains('\') -or $name.Contains("`n") -or $name.Contains("`r")) {
+            Write-Error 'asset_name must be a single file name'
+            exit 1
+          }
+          if ($expected -notmatch '^[0-9a-f]{64}$') {
+            Write-Error 'expected_sha256 must be 64 lowercase hex characters'
+            exit 1
+          }
+          $path = Join-Path 'draft-installer' $name
+          if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            Write-Error 'installer from the artifact is missing'
+            exit 1
+          }
+          $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -ne $expected) {
+            Write-Error 'installer sha256 does not match expected_sha256'
+            exit 1
+          }
+          Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'wrr-installer-path.txt') -Value $path -NoNewline
+
+      - name: Record the Authenticode status
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $path = (Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'wrr-installer-path.txt') -Raw).Trim()
+          $signature = Get-AuthenticodeSignature -LiteralPath $path
+          $status = [string]$signature.Status
+          if ([string]::IsNullOrWhiteSpace($status)) {
+            Write-Error 'Authenticode status is missing'
+            exit 1
+          }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Authenticode status: $status"
+
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+          $exe = (Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'wrr-installer-path.txt') -Raw).Trim()
+          $proc = Start-Process -FilePath $exe -ArgumentList '/S' -Wait -PassThru
+          if ($null -eq $proc.ExitCode -or $proc.ExitCode -ne 0) { exit 1 }
+
+      - name: Resolve the installed executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Add-DisplayNameKeys([string]$Hive, [System.Collections.Generic.List[string]]$Into) {
+            $base = "${Hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+            if (-not (Test-Path -LiteralPath $base)) { return }
+            foreach ($item in @(Get-ChildItem -LiteralPath $base)) {
+              $props = Get-ItemProperty -LiteralPath $item.PSPath
+              if ([string]$props.DisplayName -eq 'theClockPoker') { [void]$Into.Add($item.PSPath) }
+            }
+          }
+          $hkcu = [System.Collections.Generic.List[string]]::new()
+          Add-DisplayNameKeys 'HKCU' $hkcu
+          if ($hkcu.Count -gt 1) { Write-Error 'HKCU has more than one theClockPoker uninstall entry'; exit 1 }
+          if ($hkcu.Count -eq 1) {
+            $key = $hkcu[0]
+          } else {
+            $hklm = [System.Collections.Generic.List[string]]::new()
+            Add-DisplayNameKeys 'HKLM' $hklm
+            if ($hklm.Count -gt 1) { Write-Error 'HKLM has more than one theClockPoker uninstall entry'; exit 1 }
+            if ($hklm.Count -ne 1) { Write-Error 'no theClockPoker uninstall entry'; exit 1 }
+            $key = $hklm[0]
+          }
+          $props = Get-ItemProperty -LiteralPath $key
+          $location = [string]$props.InstallLocation
+          if ([string]::IsNullOrWhiteSpace($location)) { Write-Error 'uninstall entry has no InstallLocation'; exit 1 }
+          $installed = Join-Path $location 'theClockPoker.exe'
+          if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { Write-Error 'installed executable is not a file'; exit 1 }
+          Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'wrr-installed-exe.txt') -Value $installed -NoNewline
+          Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'wrr-install-key.txt') -Value $key -NoNewline
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install Playwright Chromium
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          npx playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Packaged click-through
+        shell: pwsh
+        env:
+          THECLOCKPOKER_E2E_RELEASE_REVIEW: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+          $exe = (Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'wrr-installed-exe.txt') -Raw).Trim()
+          $env:THECLOCKPOKER_E2E_EXECUTABLE = $exe
+          npm run test:e2e:packaged
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Require the four release-review screenshots
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = 'e2e/packaged/artifacts/release-review'
+          $want = @(
+            '01-controller.png',
+            '02-display.png',
+            '03-high-hand-setup-saved.png',
+            '04-pin-modal.png'
+          )
+          if (-not (Test-Path -LiteralPath $dir -PathType Container)) { Write-Error 'release review directory is missing'; exit 1 }
+          $pngs = @(Get-ChildItem -LiteralPath $dir -Filter '*.png' | ForEach-Object { $_.Name })
+          foreach ($name in $want) {
+            if ($pngs -notcontains $name) { Write-Error "missing $name"; exit 1 }
+          }
+          foreach ($name in $pngs) {
+            if ($want -notcontains $name) { Write-Error "unexpected png $name"; exit 1 }
+          }
+
+      - name: Upload the review artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release-review-${{ inputs.release_id }}
+          path: |
+            e2e/packaged/artifacts/release-review
+            e2e/packaged/artifacts/test-results
+            e2e/packaged/artifacts/playwright-report
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Uninstall
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+          function Add-DisplayNameKeys([string]$Hive, [System.Collections.Generic.List[string]]$Into) {
+            $base = "${Hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+            if (-not (Test-Path -LiteralPath $base)) { return }
+            foreach ($item in @(Get-ChildItem -LiteralPath $base)) {
+              $props = Get-ItemProperty -LiteralPath $item.PSPath
+              if ([string]$props.DisplayName -eq 'theClockPoker') { [void]$Into.Add($item.PSPath) }
+            }
+          }
+          function Write-DataDirNote {
+            $base = $env:LOCALAPPDATA
+            if ([string]::IsNullOrWhiteSpace($base)) {
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'LOCALAPPDATA theClockPoker present: false'
+              return
+            }
+            $present = Test-Path -LiteralPath (Join-Path $base 'theClockPoker')
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "LOCALAPPDATA theClockPoker present: $present"
+          }
+          $hkcu = [System.Collections.Generic.List[string]]::new()
+          Add-DisplayNameKeys 'HKCU' $hkcu
+          if ($hkcu.Count -gt 1) { Write-Error 'HKCU has more than one theClockPoker uninstall entry'; exit 1 }
+          if ($hkcu.Count -eq 1) {
+            $key = $hkcu[0]
+          } else {
+            $hklm = [System.Collections.Generic.List[string]]::new()
+            Add-DisplayNameKeys 'HKLM' $hklm
+            if ($hklm.Count -gt 1) { Write-Error 'HKLM has more than one theClockPoker uninstall entry'; exit 1 }
+            if ($hklm.Count -eq 0) {
+              Write-DataDirNote
+              exit 0
+            }
+            $key = $hklm[0]
+          }
+          $props = Get-ItemProperty -LiteralPath $key
+          $location = [string]$props.InstallLocation
+          $raw = [string]$props.UninstallString
+          if ($raw -match '^"([^"]+)"\s*(.*)$') {
+            $uninstaller = $Matches[1]
+            $extra = $Matches[2].Trim()
+          } elseif ($raw -match '^(\S+)$') {
+            $uninstaller = $Matches[1]
+            $extra = ''
+          } else {
+            Write-Error 'UninstallString is not a quoted uninstaller path'
+            exit 1
+          }
+          $argList = @()
+          if (-not [string]::IsNullOrWhiteSpace($extra)) {
+            $argList += $extra.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+          }
+          if ($argList -notcontains '/S') { $argList += '/S' }
+          $proc = Start-Process -FilePath $uninstaller -ArgumentList $argList -Wait -PassThru
+          if ($null -eq $proc.ExitCode -or $proc.ExitCode -ne 0) { exit 1 }
+          if (Test-Path -LiteralPath $key) { Write-Error 'uninstall registry key remains'; exit 1 }
+          if ([string]::IsNullOrWhiteSpace($location) -or (Test-Path -LiteralPath $location)) {
+            Write-Error 'install directory remains'
+            exit 1
+          }
+          Write-DataDirNote

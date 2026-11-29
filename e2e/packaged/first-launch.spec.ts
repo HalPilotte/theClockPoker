@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as base } from '@playwright/test';
-import { assertNotBlank, descendantCommands, expect, firstRunSmokeProblems, lanClosed, launchPlain, test } from './harness.js';
+import { assertNotBlank, descendantCommands, expect, firstRunSmokeProblems, lanClosed, launchPlain, releaseReviewShot, test } from './harness.js';
 
 base('normal launch opens no DevTools listener', async () => {
   const plain = await launchPlain();
@@ -24,5 +24,7 @@ test('first launch shows the controller and the display', async ({ app }) => {
   const smoke = firstRunSmokeProblems({ output: app.logText.join(''), commands: descendantCommands(app.child.pid ?? 0) });
   expect(smoke.filter((item) => item !== 'controller window did not open' && item !== 'tv window did not open')).toEqual([]);
   assertNotBlank(await app.shoot(control), 'High Hand Control');
+  await releaseReviewShot(control, '01-controller.png');
   assertNotBlank(await app.shoot(display), 'High Hand Display');
+  await releaseReviewShot(display, '02-display.png');
 });
