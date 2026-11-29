@@ -1012,8 +1012,8 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     assert.match(details, new RegExp(CLOUDFLARED_TEAM_ID));
     assert.match(details, /theClockPoker\.app/);
     const checksums = readFileSync(join(root, 'scripts/write-checksums.mjs'), 'utf8');
-    assert.match(checksums, /dmgs\.length !== 2/);
-    assert.match(checksums, /exes\.length !== 1/);
+    assert.match(checksums, /dmg: 2/);
+    assert.match(checksums, /exe: 1/);
     const { spawnSync } = await import('node:child_process');
     const ran = spawnSync(process.execPath, ['scripts/release-preflight.mjs'], {
       cwd: root,

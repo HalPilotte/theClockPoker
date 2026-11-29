@@ -2,18 +2,40 @@ name: release
 
 on:
   workflow_dispatch:
+    inputs:
+      targets:
+        description: Platforms to build
+        type: choice
+        options:
+          - win
+          - mac
+          - all
+        default: all
+      version:
+        description: Version from package.json
+        required: true
+        type: string
+      publish:
+        description: Publish the draft when every fixed asset is already present
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
   macos-arm64:
+    if: inputs.publish != true && (inputs.targets == 'mac' || inputs.targets == 'all')
     runs-on: macos-15
     environment: release
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -69,6 +91,15 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           CSC_NAME: ${{ env.CSC_NAME }}
         run: node scripts/release-mac.mjs -- --mac --arm64
+      - name: Remove the App Store Connect API key
+        run: |
+          set -euo pipefail
+          if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+            rm -f "$APPLE_API_KEY_PATH"
+          fi
+          unset APPLE_API_KEY APPLE_API_KEY_PATH
+          echo "APPLE_API_KEY=" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=" >> "$GITHUB_ENV"
       - name: Verify theClockPoker.app
         run: |
           set -euo pipefail
@@ -87,7 +118,7 @@ jobs:
         run: node scripts/packaged-smoke.mjs
       - name: Record artifact size
         run: node scripts/record-artifact-size.mjs out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-arm64-dmg
           path: out/*.dmg
@@ -98,14 +129,17 @@ jobs:
           if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
             rm -f "$APPLE_API_KEY_PATH"
           fi
+          echo "APPLE_API_KEY=" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=" >> "$GITHUB_ENV"
 
   macos-x64:
+    if: inputs.publish != true && (inputs.targets == 'mac' || inputs.targets == 'all')
     runs-on: macos-15-intel
     environment: release
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -161,6 +195,15 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           CSC_NAME: ${{ env.CSC_NAME }}
         run: node scripts/release-mac.mjs -- --mac --x64
+      - name: Remove the App Store Connect API key
+        run: |
+          set -euo pipefail
+          if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+            rm -f "$APPLE_API_KEY_PATH"
+          fi
+          unset APPLE_API_KEY APPLE_API_KEY_PATH
+          echo "APPLE_API_KEY=" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=" >> "$GITHUB_ENV"
       - name: Verify theClockPoker.app
         run: |
           set -euo pipefail
@@ -179,7 +222,7 @@ jobs:
         run: node scripts/packaged-smoke.mjs
       - name: Record artifact size
         run: node scripts/record-artifact-size.mjs out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-x64-dmg
           path: out/*.dmg
@@ -190,13 +233,16 @@ jobs:
           if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
             rm -f "$APPLE_API_KEY_PATH"
           fi
+          echo "APPLE_API_KEY=" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=" >> "$GITHUB_ENV"
 
   windows:
+    if: inputs.publish != true && (inputs.targets == 'win' || inputs.targets == 'all')
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -224,30 +270,80 @@ jobs:
         run: node scripts/packaged-smoke.mjs
       - name: Record artifact size
         run: node scripts/record-artifact-size.mjs out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-exe
           path: out/*.exe
           if-no-files-found: error
 
+  e2e:
+    if: inputs.publish != true
+    uses: ./.github/workflows/e2e-packaged.yml
+    with:
+      full: true
+
   checksums:
-    needs: [macos-arm64, macos-x64, windows]
+    needs: [macos-arm64, macos-x64, windows, e2e]
+    if: always() && !cancelled() && inputs.publish != true && needs.e2e.result == 'success' && (needs.macos-arm64.result == 'success' || needs.macos-arm64.result == 'skipped') && (needs.macos-x64.result == 'success' || needs.macos-x64.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && (needs.macos-arm64.result == 'success' || needs.macos-x64.result == 'success' || needs.windows.result == 'success')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run build
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
       - name: Write sha256sum checksums
-        run: node scripts/write-checksums.mjs artifacts
-      - uses: actions/upload-artifact@v4
+        env:
+          RELEASE_TARGETS: ${{ inputs.targets }}
+        run: node scripts/write-checksums.mjs artifacts "$RELEASE_TARGETS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: SHA256SUMS
           path: SHA256SUMS
           if-no-files-found: error
+
+  publish:
+    needs: [macos-arm64, macos-x64, windows, e2e, checksums]
+    if: always() && !cancelled() && (inputs.publish == true || (needs.checksums.result == 'success' && needs.e2e.result == 'success'))
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.publish != true
+        with:
+          path: artifacts
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_PUBLISH: ${{ inputs.publish }}
+          RELEASE_REPO: ${{ github.repository }}
+          RELEASE_TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE_PUBLISH" = "true" ]; then
+            node scripts/publish-draft.mjs \
+              --version "$RELEASE_VERSION" \
+              --repo "$RELEASE_REPO" \
+              --target "$RELEASE_TARGET" \
+              --publish true
+          else
+            checksums="$(find artifacts -name SHA256SUMS -type f -print -quit)"
+            test -n "$checksums"
+            node scripts/publish-draft.mjs \
+              --version "$RELEASE_VERSION" \
+              --artifacts artifacts \
+              --checksums "$checksums" \
+              --repo "$RELEASE_REPO" \
+              --target "$RELEASE_TARGET" \
+              --publish false
+          fi

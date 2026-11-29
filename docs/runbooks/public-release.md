@@ -25,11 +25,10 @@ If a log prints a token, a `.p8`, or a certificate password, rotate the credenti
 ## Dry run
 
 1. Read `version` in `package.json`. That is `<VERSION>`. The public tag will be `v<VERSION>` on this repository.
-2. Dispatch `.github/workflows/release.yml` with `targets` set to `all`, unless one platform was named for a draft. `win` builds the unsigned exe only. `mac` builds the two DMGs only. A draft may be partial. A release you intend to publish is `all`.
-3. Wait until the pack jobs, the packaged click-through, and the checksum job are green. The checksum job needs the click-through, so a green checksum job includes it. The Windows job stays outside the `release` environment. A maintainer approves the `release` environment deployment before the macOS jobs run. While that deployment is waiting, its release status stays pending.
+2. Dispatch `.github/workflows/release.yml` from the commit you intend to release, with `version` set to `<VERSION>`, `targets` set to `all` unless one platform was named for a draft, and `publish` left off. That is the default. `win` builds the unsigned exe only. `mac` builds the two DMGs only. A draft may be partial. A release you intend to publish is `all`. Every later upload for that version, including the other platform, must be dispatched from that same commit. A different commit is refused and nothing is uploaded. The `e2e` job calls the packaged click-through for both runners on every build dispatch, including `win` and `mac`. It does not use the `release` environment and it receives no signing secrets. The Windows pack job stays outside the `release` environment. A maintainer approves the `release` environment deployment before the macOS jobs and the publish job run. While that deployment is waiting, its release status stays pending.
+3. Wait until the pack jobs that ran, the packaged click-through, and the checksum job are green. The checksum job needs the click-through, so a green checksum job includes it. A skipped or failed click-through does not produce a draft.
 4. Confirm the checks `e2e / e2e-packaged (macos-15)` and `e2e / e2e-packaged (windows-latest)` are green on the SHA being released. Both are required for every `targets` value, including `win` and `mac`. A docs-only success no-op does not count. Do not continue while either check is missing, skipped, or red.
-5. Dispatch the publish workflow with the version input set to `<VERSION>` and publishing left off. It creates a draft on this repository and uploads the artifacts that ran: the versioned names, the fixed names for those artifacts, and `SHA256SUMS`. Do not dispatch it unless step 4 passed. A skipped click-through is not a pass.
-6. Stop. The GitHub Release status stays `draft`. `releases/latest` does not move.
+5. The `publish` job in that same workflow uploads the artifacts that ran: the versioned names, the fixed names for those artifacts, and `SHA256SUMS`. With `publish` left off, the GitHub Release status stays `draft`. `releases/latest` does not move. If the draft already had assets, `SHA256SUMS` is rewritten from every asset on the draft. Binaries already on the draft are not replaced.
 
 Fixed names, uploaded next to the versioned files `theClockPoker-<VERSION>-arm64.dmg`, `theClockPoker-<VERSION>-x64.dmg`, and `theClockPoker-<VERSION>-x64.exe`:
 
@@ -38,7 +37,7 @@ Fixed names, uploaded next to the versioned files `theClockPoker-<VERSION>-arm64
 - `theClockPoker-windows-x64.exe`
 - `SHA256SUMS`
 
-`SHA256SUMS` lists only the names that were uploaded. The two names for one binary share a digest. The line format is `sha256sum`: 64 hex characters, two spaces, the file name.
+`SHA256SUMS` lists every asset on the draft, the versioned name and the fixed name. The two names for one binary share a digest. The line format is `sha256sum`: 64 hex characters, two spaces, the file name. While the release is a draft, a later upload rewrites this file from all of the draft's assets. A published release's file is not rewritten.
 
 ## Packaged click-through
 
@@ -59,7 +58,7 @@ A review for a different version does not cover `<VERSION>`. A commit comment is
 1. Confirm the dry-run draft for `<VERSION>` contains all four fixed names. If a name is missing, do not publish. Build the missing target into that draft, or cut a new version. Confirm again that `e2e / e2e-packaged (macos-15)` and `e2e / e2e-packaged (windows-latest)` were green on that SHA, and that the maintainer's screenshots are on the review.
 2. Confirm the icon record `status` is `approved` and `approvedBy` names the person who accepted this version.
 3. A maintainer approves the `release` environment deployment. The release status stays `draft` until that deployment succeeds and the publish job finishes.
-4. Dispatch the publish workflow with the version input set to `<VERSION>` and publishing turned on. The job publishes the existing draft. It does not upload a replacement over an asset that is already on a published release.
+4. Dispatch `.github/workflows/release.yml` again from that same commit, with `version` set to `<VERSION>` and `publish` set to true. The pack jobs, signing, and the click-through do not run. The job uploads nothing. It downloads the existing draft and publishes it only when `SHA256SUMS` matches those bytes and each fixed name has the same digest as its versioned twin. If no draft exists, the job fails. A partial draft stays a draft. A draft built from another commit is refused. The job does not replace a file on a published release.
 5. The tag on this repository is `v<VERSION>`. After the job, the GitHub Release status is `published`.
 6. Leave the bytes alone after this. A wrong file is a new version, draft first, with a new go.
 
@@ -91,7 +90,7 @@ SmartScreen will warn. That warning is expected, because the exe is unsigned. Ch
 
 ## Rollback
 
-Do this when a published version is bad. Do not replace a file on that release.
+Rollback means repointing `releases/latest` to the previous release. Assets are immutable. Do this when a published version is bad. Do not replace a file on that release.
 
 1. On `HalPilotte/theClockPoker`, mark the bad release as a pre-release, or drop it as the latest release, so `releases/latest` resolves to the previous good version. The GitHub Release status of the bad version is no longer the latest.
 2. Leave the bad release's assets as they were uploaded. A fix is a new version.
