@@ -39,7 +39,7 @@ Before pack, the job matches the release job's install: `npm ci --ignore-scripts
 
 ### macOS arm64, pull-request CI
 
-Runner `macos-14`. Command:
+Runner `macos-15`. That label is arm64. Command:
 
 ```text
 node scripts/electron-builder-run.mjs --dir-pack -- --mac --arm64 --dir
@@ -467,10 +467,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-14, windows-latest]
+        runner: [macos-15, windows-latest]
 ```
 
-The reusable workflow's own triggers are `workflow_call` and `workflow_dispatch`. It does not declare `pull_request` or `push`. Those events stay on `ci.yml`, which already has them. The matrix job `name` stays `e2e-packaged (${{ matrix.runner }})`. Do not add a second matrix dimension. Do not rename that job. Do not replace `macos-14` with `macos-latest`. Do not replace the matrix value `windows-latest` with a dated runner label.
+The reusable workflow's own triggers are `workflow_call` and `workflow_dispatch`. It does not declare `pull_request` or `push`. Those events stay on `ci.yml`, which already has them. The matrix job `name` stays `e2e-packaged (${{ matrix.runner }})`. Do not add a second matrix dimension. Do not rename that job. Do not replace `macos-15` with `macos-latest`. Do not replace the matrix value `windows-latest` with a dated runner label. Runner labels are pinned to a version and never `-latest` for macOS, and a label change requires a contract amendment before the ruleset is changed.
 
 `ci.yml` calls the reusable workflow from a job whose id is exactly `e2e`:
 
@@ -479,7 +479,7 @@ e2e:
   uses: ./.github/workflows/e2e-packaged.yml
 ```
 
-GitHub names a called job `<caller job id> / <called job name>`. The required status-check names are therefore exactly `e2e / e2e-packaged (macos-14)` and `e2e / e2e-packaged (windows-latest)`. A direct `workflow_dispatch` of the reusable file has no caller, so its checks omit the `e2e /` prefix. The ruleset uses the prefixed names, which are the ones `ci.yml` reports.
+GitHub names a called job `<caller job id> / <called job name>`. The required status-check names are therefore exactly `e2e / e2e-packaged (macos-15)` and `e2e / e2e-packaged (windows-latest)`. A direct `workflow_dispatch` of the reusable file has no caller, so its checks omit the `e2e /` prefix. The ruleset uses the prefixed names, which are the ones `ci.yml` reports.
 
 `release.yml` calls the same reusable workflow from a job whose id is also `e2e`, with `full: true`. The `checksums` job `needs` that caller, together with the pack jobs. `needs` cannot name a job that lives in another workflow file, so `checksums` needs the caller in `release.yml`, not the matrix job inside the reusable file. A green `checksums` includes a green packaged click-through. Both matrix legs run on every `release.yml` dispatch, including `targets: win` and `targets: mac`.
 
@@ -511,7 +511,7 @@ The dev-Electron commands (`electron .`, `npm run electron`, `npm run smoke:elec
 
 The check has to exist and be green before anyone marks it required. Marking it required first would leave it pending and block every pull request.
 
-1. The implementation pull request adds the reusable workflow and the `ci.yml` caller whose id is `e2e`. The check names are exactly `e2e / e2e-packaged (macos-14)` and `e2e / e2e-packaged (windows-latest)`.
+1. The implementation pull request adds the reusable workflow and the `ci.yml` caller whose id is `e2e`. The check names are exactly `e2e / e2e-packaged (macos-15)` and `e2e / e2e-packaged (windows-latest)`.
 2. Those two checks run green on `main` at least once. The run MUST be a real packaged click-through from `ci.yml`, so the names above are the ones that went green. A docs-only success no-op does not count. A direct `workflow_dispatch` of the reusable file does not count, because that run omits the `e2e /` prefix.
 3. After that green run, and not before, the maintainer adds those two names to the `main` branch ruleset's required status checks, next to `test` and `macos`.
 4. Until step 3, the maintainer enforces the gate by hand: a non-docs pull request is not approved while either check is missing or red.
