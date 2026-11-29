@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { assertNotBlank, expect, test } from './harness.js';
+import { assertNotBlank, expect, releaseReviewShot, test } from './harness.js';
 
 async function pinDialog(session: { context: { pages(): Page[] } }): Promise<Page> {
   const deadline = Date.now() + 5000;
@@ -65,4 +65,5 @@ test('bug-save-session', async ({ app }) => {
   await expect(again.locator('#name')).toBeVisible();
   await expect(again.locator('#list')).toContainText('Synthetic Session');
   await expect(again.locator('#list')).toContainText('$11');
+  await releaseReviewShot(again, '03-high-hand-setup-saved.png');
 });
