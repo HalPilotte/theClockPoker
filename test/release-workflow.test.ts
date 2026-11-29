@@ -91,6 +91,11 @@ test('publish creates a draft on this repo and does not clear it unless asked', 
   }
 });
 
+test('a release for one version does not cancel another release for that version', () => {
+  const release = readFileSync(releasePath, 'utf8');
+  assert.match(release, /^concurrency:\n {2}group: release-\$\{\{ inputs\.version \}\}\n {2}cancel-in-progress: false\n/m);
+});
+
 test('third-party actions in the release workflow are pinned to commit SHAs', () => {
   const release = readFileSync(releasePath, 'utf8');
   const uses = [...release.matchAll(/^\s*- uses:\s*(\S+)/gm)].map((match) => match[1] ?? '');
