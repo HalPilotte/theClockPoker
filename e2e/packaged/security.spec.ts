@@ -1,3 +1,4 @@
+import { dismissDialog, finishSuccess, successNote } from './dialog-lifecycle.js';
 import { assertNotBlank, bridge, expect, test } from './harness.js';
 
 async function savePin(page: import('@playwright/test').Page, first: string, second: string): Promise<void> {
@@ -13,25 +14,24 @@ test('security pin set change and login', async ({ app }) => {
   await expect(pin.locator('#confirm')).toBeVisible();
   expect((await bridge(pin)).pinSet).toBe('function');
   await savePin(pin, '1357', '1357');
-  await expect(pin.locator('#note')).toHaveText('PIN saved. Sign in again on the Controller.');
+  await expect(pin.locator('#note')).toHaveText(successNote('pin'));
   await expect(pin.locator('#entry')).toHaveValue('');
   assertNotBlank(await app.shoot(pin), 'Set / Change Staff PIN');
-  await pin.close();
+  await finishSuccess(pin, successNote('pin'), 'click');
 
   const changed = await app.openMenu('Security', 'Set / Change Staff PIN');
   await savePin(changed, '2468', '2468');
-  await expect(changed.locator('#note')).toHaveText('PIN saved. Sign in again on the Controller.');
-  await changed.close();
+  await finishSuccess(changed, successNote('pin'), 'click');
 
   const mismatch = await app.openMenu('Security', 'Set / Change Staff PIN');
   await savePin(mismatch, '2468', '2469');
   await expect(mismatch.locator('#note')).toHaveText('Those entries do not match.');
-  await mismatch.close();
+  await dismissDialog(mismatch, 'cancel');
 
   const trivial = await app.openMenu('Security', 'Set / Change Staff PIN');
   await savePin(trivial, '1234', '1234');
   await expect(trivial.locator('#note')).toHaveText('Use 4 to 12 digits that are not all the same or a straight run.');
-  await trivial.close();
+  await dismissDialog(trivial, 'cancel');
 
   const control = app.page('/control');
   await control.goto(`http://127.0.0.1:${app.ports.local}/control`);

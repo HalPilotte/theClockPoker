@@ -30,6 +30,7 @@ test('every window and modal renders', async ({ app }) => {
   expect((await pin.locator('body').innerText()).trim().length).toBeGreaterThan(0);
   assertNotBlank(await app.shoot(pin), 'Set / Change Staff PIN');
   expect((await bridge(pin)).pinSet).toBe('function');
+  await expect(pin.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
   await pin.close();
 
   const reset = await app.openMenu('Security', 'Reset Write Lock');
@@ -37,6 +38,7 @@ test('every window and modal renders', async ({ app }) => {
   await expect(reset.getByRole('button', { name: 'Clear the write lock' })).toBeVisible();
   assertNotBlank(await app.shoot(reset), 'Reset Write Lock');
   expect((await bridge(reset)).pinReset).toBe('function');
+  await expect(reset.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
   await reset.close();
 
   const tunnel = await app.openMenu('Security', 'Tunnel Setup');
@@ -45,6 +47,7 @@ test('every window and modal renders', async ({ app }) => {
   await expect(tunnel.getByTestId('tunnel-save')).toBeVisible();
   assertNotBlank(await app.shoot(tunnel), 'Tunnel Setup');
   expect((await bridge(tunnel)).getSettings).toBe('function');
+  await expect(tunnel.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
 
   const before = control.url();
   let loadedDialog = false;
