@@ -357,7 +357,9 @@ test('the ci macos job runs on macos-15', () => {
   assert.match(workflowJobs(ci).macos ?? '', /runs-on:\s*macos-15\s*$/m);
 });
 
-test('no workflow runs-on value or matrix entry is macos-latest', () => {
+const macosLatestLabel = ['macos', 'latest'].join('-');
+
+test(`no workflow runs-on value or matrix entry is ${macosLatestLabel}`, () => {
   const workflowDir = join(root, '.github/workflows');
   const hits: string[] = [];
   for (const name of readdirSync(workflowDir).sort()) {
@@ -373,9 +375,11 @@ test('no workflow runs-on value or matrix entry is macos-latest', () => {
 
 function lineUsesMacosLatestRunner(line: string): boolean {
   const code = line.replace(/\s+#.*$/, '');
-  if (/^\s*(?:-\s*)?(?:[\w.-]+:\s*)?['"]?macos-latest['"]?\s*,?\s*$/.test(code)) return true;
+  const exact = `['"]?${macosLatestLabel}['"]?`;
+  if (new RegExp(String.raw`^\s*(?:-\s*)?(?:[\w.-]+:\s*)?${exact}\s*,?\s*$`).test(code)) return true;
   const flow = /^\s*(?:-\s*)?[\w.-]+:\s*\[(.*)\]\s*$/.exec(code);
-  return flow?.[1]?.split(',').some((part) => /^['"]?macos-latest['"]?$/.test(part.trim())) ?? false;
+  const part = new RegExp(`^${exact}$`);
+  return flow?.[1]?.split(',').some((item) => part.test(item.trim())) ?? false;
 }
 
 function stepBlock(job: string, stepName: string): string {
