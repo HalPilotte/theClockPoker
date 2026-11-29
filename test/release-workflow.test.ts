@@ -45,7 +45,9 @@ test('release dispatch selects win, mac, or all and keeps signing off Windows', 
 test('checksums runs for the jobs that succeeded and ignores skipped jobs', () => {
   const jobs = workflowJobs(readFileSync(releasePath, 'utf8'));
   const checksums = jobs.checksums ?? '';
-  assert.match(checksums, /needs:\s*\[macos-arm64, macos-x64, windows\]/);
+  assert.match(checksums, /needs:\s*\[macos-arm64, macos-x64, windows, e2e\]/);
+  assert.match(checksums, /needs\.e2e\.result == 'success'/);
+  assert.doesNotMatch(checksums, /needs\.e2e\.result == 'skipped'/);
   assert.match(checksums, /always\(\)/);
   for (const name of ['macos-arm64', 'macos-x64', 'windows']) {
     assert.match(checksums, new RegExp(`needs\\.${name}\\.result == 'success'`));
@@ -61,9 +63,10 @@ test('publish creates a draft on this repo and does not clear it unless asked', 
   assert.equal([...release.matchAll(/contents: write/g)].length, 1);
   const jobs = workflowJobs(release);
   const publish = jobs.publish ?? '';
-  assert.match(publish, /needs:\s*\[macos-arm64, macos-x64, windows, checksums\]/);
+  assert.match(publish, /needs:\s*\[macos-arm64, macos-x64, windows, e2e, checksums\]/);
   assert.match(publish, /always\(\)/);
   assert.match(publish, /needs\.checksums\.result == 'success'/);
+  assert.match(publish, /needs\.e2e\.result == 'success'/);
   assert.match(publish, /environment:\s*release/);
   assert.match(publish, /contents: write/);
   assert.match(publish, /github\.token/);
@@ -100,7 +103,39 @@ test('packaged no-tunnel smoke gates the draft on each platform that built', () 
   const smoke = readFileSync(join(root, 'scripts/packaged-smoke.mjs'), 'utf8');
   assert.match(smoke, /createWindowsJob\(\) returned null on win32/);
   assert.match(smoke, /firstRunSmokeProblems/);
-  assert.match(jobs.publish ?? '', /needs:\s*\[macos-arm64, macos-x64, windows, checksums\]/);
+  assert.match(jobs.publish ?? '', /needs:\s*\[macos-arm64, macos-x64, windows, e2e, checksums\]/);
+  assert.match(jobs.publish ?? '', /needs\.e2e\.result == 'success'/);
+});
+
+test('checksums needs the unsigned e2e caller and a skipped click-through cannot draft', () => {
+  const jobs = workflowJobs(readFileSync(releasePath, 'utf8'));
+  const e2e = jobs.e2e ?? '';
+  assert.match(e2e, /uses:\s*\.\/\.github\/workflows\/e2e-packaged\.yml/);
+  assert.match(e2e, /full:\s*true/);
+  assert.doesNotMatch(e2e, /secrets:|inherit|environment:|CSC_LINK|APPLE_API|THECLOCKPOKER_RELEASE|inputs\.targets/);
+  assert.match(jobs.checksums ?? '', /needs:\s*\[macos-arm64, macos-x64, windows, e2e\]/);
+  assert.match(jobs.publish ?? '', /needs\.e2e\.result == 'success'/);
+});
+
+const FIXED_ASSET_NAMES = [
+  'theClockPoker-windows-x64.exe',
+  'theClockPoker-mac-arm64.dmg',
+  'theClockPoker-mac-x64.dmg',
+  'SHA256SUMS',
+] as const;
+
+test('unversioned asset names match the landing page download links', () => {
+  const script = readFileSync(join(root, 'scripts/publish-draft.mjs'), 'utf8');
+  const checksums = readFileSync(join(root, 'scripts/write-checksums.mjs'), 'utf8');
+  const runbook = readFileSync(join(root, 'docs/runbooks/public-release.md'), 'utf8');
+  for (const name of FIXED_ASSET_NAMES) {
+    assert.equal(script.includes(name), true, name);
+    assert.equal(runbook.includes(name), true, name);
+  }
+  for (const name of FIXED_ASSET_NAMES) {
+    if (name === 'SHA256SUMS') continue;
+    assert.equal(checksums.includes(name), true, name);
+  }
 });
 
 test('checksum lines follow the targets that ran and repeat the fixed names', () => {
