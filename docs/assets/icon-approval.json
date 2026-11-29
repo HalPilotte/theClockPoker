@@ -1,10 +1,10 @@
 {
   "status": "approved",
-  "decided": "2026-11-28",
+  "decided": "2026-11-29",
   "approvedBy": "maintainer",
-  "approvedAt": "2026-11-28T00:00:00Z",
-  "channel": "maintainer",
-  "quote": "Icon record accepted.",
+  "approvedAt": "2026-11-29T13:00:00Z",
+  "channel": "Oval Lead chat (Hal Pilotte, repo owner)",
+  "quote": "I approve the icon",
   "sha256": {
     "docs/assets/icon-preview.png": "88640bd49feef7b34185f74c231028293b8f7bc7eedd2fa4155dbc1ef80ce0e4",
     "build/icon-source.svg": "0fba19904b1b85372c767395a5c3e122ea64e747fd7a1d09d004d51c5277e531",
