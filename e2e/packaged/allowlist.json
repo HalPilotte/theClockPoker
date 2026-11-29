@@ -1,0 +1,58 @@
+[
+  {
+    "source": "console",
+    "pattern": "^Failed to load resource: the server responded with a status of 401 \\(Unauthorized\\)$",
+    "reason": "Chromium logs the expected wrong-PIN POST /api/login 401. The harness contract already excludes that status."
+  },
+  {
+    "source": "console",
+    "pattern": "^The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element\\.$",
+    "reason": "The dialog meta tag keeps the full document CSP, including frame-ancestors. Chromium ignores that one directive in a meta tag. The response header still enforces it."
+  },
+  {
+    "source": "csp",
+    "pattern": "^The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element\\.$",
+    "reason": "The same Chromium note matches the harness CSP scan because it contains the words Content Security Policy. It is not a violation."
+  },
+  {
+    "source": "requestfailed",
+    "pattern": "^GET clockdialog://app/pin\\.html net::ERR_ABORTED$",
+    "reason": "The controller window is not allowed to load clockdialog://app/pin.html. will-navigate cancels it, and the windows spec asserts the page URL does not change."
+  },
+  {
+    "source": "requestfailed",
+    "pattern": "^GET clockdialog://app/reset\\.html net::ERR_ABORTED$",
+    "reason": "The PIN dialog's full-URL allowlist blocks a document navigation to the reset dialog. The boundary spec asserts the PIN window stays on pin.html."
+  },
+  {
+    "source": "requestfailed",
+    "pattern": "^POST http://127\\.0\\.0\\.1:[0-9]+/api/sessions 503$",
+    "reason": "Setup with no staff PIN is specified to reject the write with 503. The save spec asserts the visible error and that nothing is written."
+  },
+  {
+    "source": "console",
+    "pattern": "^Failed to load resource: the server responded with a status of 503 \\(Service Unavailable\\)$",
+    "reason": "Chromium logs the specified no-PIN POST /api/sessions 503. The save spec asserts the visible error."
+  },
+  {
+    "source": "requestfailed",
+    "pattern": "^GET clockdialog://app/fonts/poppins-latin-(300|500|700)-normal\\.woff2? (404|net::ERR_ABORTED)$",
+    "reason": "The dialog map's eight keys do not include font files. theme.css still points at /fonts, so Chromium aborts those GETs. A missing theme.css or dialog.css is not this pattern."
+  },
+  {
+    "source": "console",
+    "pattern": "^Failed to load resource: the server responded with a status of 404 \\(Not Found\\)$",
+    "reason": "Chromium logs the unmapped font 404 without the URL. A missing theme.css or dialog.css still fails the requestfailed check, which names that file."
+  },
+  {
+    "source": "requestfailed",
+    "pattern": "^GET clockdialog://app/pin%2ehtml (404|net::ERR_ABORTED)$",
+    "reason": "The boundary spec requests pin%2ehtml. The canonical pathname still contains % and is not served."
+  },
+  {
+    "source": "requestfailed",
+    "pattern": "^GET http://127\\.0\\.0\\.1:[0-9]+/(theme\\.css|app\\.css|control\\.js|live\\.js|hand-entry\\.js|fonts/poppins-latin-(300|500|700)-normal\\.woff2?) net::ERR_ABORTED$",
+    "reason": "Windows cancels an in-flight loopback asset when a dialog navigation or the test teardown closes the page. A 404 for these files is not this pattern."
+  }
+]
+

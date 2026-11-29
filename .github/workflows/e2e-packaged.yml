@@ -1,0 +1,126 @@
+name: e2e-packaged
+on:
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  e2e-packaged:
+    name: e2e-packaged (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    concurrency:
+      group: e2e-packaged-${{ matrix.runner }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Decide whether this change is docs-only
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          docs_only=false
+          if [ "${{ inputs.full }}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            docs_only=false
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            before="${{ github.event.before }}"
+            if [ "$before" = "0000000000000000000000000000000000000000" ]; then
+              docs_only=false
+            else
+              names="$(git diff --name-only "$before" "${{ github.sha }}")"
+              if [ -z "$names" ]; then
+                docs_only=false
+              else
+                docs_only=true
+                while IFS= read -r path; do
+                  case "$path" in
+                    docs/*) ;;
+                    *) docs_only=false ;;
+                  esac
+                done <<< "$names"
+              fi
+            fi
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch origin "${{ github.base_ref }}"
+            names="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")"
+            if [ -z "$names" ]; then
+              docs_only=false
+            else
+              docs_only=true
+              while IFS= read -r path; do
+                case "$path" in
+                  docs/*) ;;
+                  *) docs_only=false ;;
+                esac
+              done <<< "$names"
+            fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.docs_only != 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        if: steps.scope.outputs.docs_only != 'true'
+        run: npm ci --ignore-scripts
+      - name: Install Electron
+        if: steps.scope.outputs.docs_only != 'true'
+        run: node node_modules/electron/install.js
+      - name: Build
+        if: steps.scope.outputs.docs_only != 'true'
+        run: npm run build
+      - name: Fetch cloudflared
+        if: steps.scope.outputs.docs_only != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.runner }}" = "macos-15" ]; then
+            node scripts/fetch-cloudflared.mjs --arch darwin-arm64 --out build/cloudflared/cloudflared
+          else
+            node scripts/fetch-cloudflared.mjs --arch win32-x64 --out build/cloudflared/cloudflared.exe
+          fi
+      - name: Pack the unsigned dir build
+        if: steps.scope.outputs.docs_only != 'true'
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          unset THECLOCKPOKER_RELEASE CSC_LINK CSC_KEY_PASSWORD CSC_NAME APPLE_API_KEY || true
+          if [ "${{ matrix.runner }}" = "macos-15" ]; then
+            export BUILD_TARGET=darwin BUILD_ARCH=arm64
+            node scripts/electron-builder-run.mjs --dir-pack -- --mac --arm64 --dir
+            info="$(codesign -dv --verbose=4 out/mac-arm64/theClockPoker.app 2>&1 || true)"
+            printf '%s\n' "$info"
+            if printf '%s' "$info" | grep -E 'Developer ID Application|Apple Development'; then
+              echo "dir build must stay ad-hoc"
+              exit 1
+            fi
+          else
+            export BUILD_TARGET=win32 BUILD_ARCH=x64
+            node scripts/electron-builder-run.mjs --dir-pack -- --win --x64 --dir
+            powershell -NoProfile -Command '$sig = Get-AuthenticodeSignature -LiteralPath "out/win-unpacked/theClockPoker.exe"; if ($sig.Status -ne "NotSigned") { Write-Error $sig.Status; exit 1 }; Write-Output $sig.Status'
+          fi
+      - name: Install Playwright Chromium
+        if: steps.scope.outputs.docs_only != 'true'
+        run: npx playwright install chromium
+      - name: Packaged click-through
+        if: steps.scope.outputs.docs_only != 'true'
+        run: npx playwright test -c e2e/packaged/playwright.config.ts --grep 'bug-pin-modal-blank|bug-save-session'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: e2e-packaged-${{ matrix.runner }}
+          path: e2e/packaged/artifacts
+          if-no-files-found: ignore
