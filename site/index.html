@@ -62,7 +62,11 @@ checksums: SHA256SUMS
         <h2 id="check-heading">Check the download</h2>
         <p>Check the download before you open it. <a href="https://github.com/HalPilotte/theClockPoker/releases/latest/download/SHA256SUMS">SHA256SUMS</a> lists each installer.</p>
         <h3>macOS</h3>
-        <pre><code>shasum -a 256 -c SHA256SUMS</code></pre>
+        <p>Check the one disk image you downloaded.</p>
+        <pre><code>grep -E '[ *]theClockPoker-mac-arm64\.dmg$' SHA256SUMS | shasum -a 256 -c -</code></pre>
+        <p>Expect exactly <code>theClockPoker-mac-arm64.dmg: OK</code>. Delete the file and stop on anything else.</p>
+        <pre><code>grep -E '[ *]theClockPoker-mac-x64\.dmg$' SHA256SUMS | shasum -a 256 -c -</code></pre>
+        <p>Expect exactly <code>theClockPoker-mac-x64.dmg: OK</code>. Delete the file and stop on anything else.</p>
         <h3>Windows</h3>
         <p>In PowerShell, from the folder that holds the installer and <a href="https://github.com/HalPilotte/theClockPoker/releases/latest/download/SHA256SUMS">SHA256SUMS</a>:</p>
         <pre><code>Get-FileHash -Algorithm SHA256 .\theClockPoker-windows-x64.exe</code></pre>
