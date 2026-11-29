@@ -9,6 +9,7 @@ import test from 'node:test';
 import { desktopHostAllowed, normalizeHost, PUBLIC_HOSTS, readHostHeader } from '../src/desktop/host.js';
 import { startDesktop } from '../src/desktop/runtime.js';
 import type { DesktopHandle } from '../src/server.js';
+import { fixedPorts } from './helpers/fixed-ports.js';
 
 const configuredHosts = ['clock.example.com'];
 
@@ -43,8 +44,8 @@ test('desktop argv binds two loopback sockets and does not open 0.0.0.0', async 
   writeFileSync(join(sibling, 'clock.db-wal'), clockWal);
   const dataDir = join(dir, 'theClockPoker');
   writeFileSync(join(dir, 'ignored.json'), '{"lan":true}\n');
-  const tunnel = 18081;
-  const lan = 18082;
+  const tunnel = fixedPorts.desktopBindTunnel;
+  const lan = fixedPorts.desktopBindLan;
   let running: DesktopHandle | null = null;
   try {
     const log = { info() {}, warn() {}, error() {} };

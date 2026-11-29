@@ -10,16 +10,15 @@ import { readPin, saveDesktopPin } from '../src/pin.js';
 import { writeTunnelFields } from '../src/desktop/tunnel-config.js';
 import { startDesktop } from '../src/desktop/runtime.js';
 import { envPrefixes } from '../src/packaging/retired.js';
+import { fixedPorts } from './helpers/fixed-ports.js';
 
 const root = join(import.meta.dirname, '..', '..');
-const DESKTOP_TUNNEL_PORT = '18091';
-const DESKTOP_LAN_PORT = '18092';
 
 function desktopPortsEnv(dir: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
     THECLOCKPOKER_DATA_DIR: dir,
-    THECLOCKPOKER_TUNNEL_PORT: DESKTOP_TUNNEL_PORT,
-    THECLOCKPOKER_LAN_PORT: DESKTOP_LAN_PORT,
+    THECLOCKPOKER_TUNNEL_PORT: String(fixedPorts.desktopDataDirTunnel),
+    THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopDataDirLan),
     ...extra,
   };
 }
@@ -63,8 +62,8 @@ test('desktop ignores a retired data-dir environment variable', async () => {
         port: 0,
         env: {
           [name]: retiredDir,
-          THECLOCKPOKER_TUNNEL_PORT: DESKTOP_TUNNEL_PORT,
-          THECLOCKPOKER_LAN_PORT: DESKTOP_LAN_PORT,
+          THECLOCKPOKER_TUNNEL_PORT: String(fixedPorts.desktopDataDirTunnel),
+          THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopDataDirLan),
         },
         platform: 'linux',
         home,

@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { parseDesktopPort, resolveDesktopPorts } from '../src/desktop/ports.js';
 import { startDesktop } from '../src/desktop/runtime.js';
 import type { DesktopHandle } from '../src/server.js';
+import { fixedPorts } from './helpers/fixed-ports.js';
 
 test('parseDesktopPort rejects 0', async () => {
   assert.throws(() => parseDesktopPort('0', 'THECLOCKPOKER_LOCAL_PORT'), /1024 through 65535/);
@@ -19,8 +20,8 @@ test('parseDesktopPort rejects 0', async () => {
         env: {
           THECLOCKPOKER_DATA_DIR: dir,
           THECLOCKPOKER_LOCAL_PORT: '0',
-          THECLOCKPOKER_TUNNEL_PORT: '18111',
-          THECLOCKPOKER_LAN_PORT: '18112',
+          THECLOCKPOKER_TUNNEL_PORT: String(fixedPorts.desktopPortsTunnel),
+          THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopPortsLan),
         },
       }),
       /1024 through 65535/,
@@ -51,9 +52,9 @@ test('desktop ports refuse 5000, 7000, 20241-20245, and collisions before listen
       startDesktop({
         env: {
           THECLOCKPOKER_DATA_DIR: dir,
-          THECLOCKPOKER_LOCAL_PORT: '18080',
+          THECLOCKPOKER_LOCAL_PORT: String(fixedPorts.desktopPortsRefuseLocal),
           THECLOCKPOKER_TUNNEL_PORT: '5000',
-          THECLOCKPOKER_LAN_PORT: '18082',
+          THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopPortsRefuseLan),
         },
       }),
     );
@@ -62,9 +63,9 @@ test('desktop ports refuse 5000, 7000, 20241-20245, and collisions before listen
       startDesktop({
         env: {
           THECLOCKPOKER_DATA_DIR: dir,
-          THECLOCKPOKER_LOCAL_PORT: '18080',
-          THECLOCKPOKER_TUNNEL_PORT: '18080',
-          THECLOCKPOKER_LAN_PORT: '18082',
+          THECLOCKPOKER_LOCAL_PORT: String(fixedPorts.desktopPortsRefuseLocal),
+          THECLOCKPOKER_TUNNEL_PORT: String(fixedPorts.desktopPortsRefuseLocal),
+          THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopPortsRefuseLan),
         },
       }),
     );
@@ -76,7 +77,7 @@ test('desktop ports refuse 5000, 7000, 20241-20245, and collisions before listen
 
 test('SEC-19 startDesktop({ port: 0 }) reports the assigned local port', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-ephemeral-'));
-  const configured = 18121;
+  const configured = fixedPorts.desktopPortsConfiguredLocal;
   let running: DesktopHandle | undefined;
   try {
     running = await startDesktop({
@@ -84,8 +85,8 @@ test('SEC-19 startDesktop({ port: 0 }) reports the assigned local port', async (
       env: {
         THECLOCKPOKER_DATA_DIR: dir,
         THECLOCKPOKER_LOCAL_PORT: String(configured),
-        THECLOCKPOKER_TUNNEL_PORT: '18111',
-        THECLOCKPOKER_LAN_PORT: '18112',
+        THECLOCKPOKER_TUNNEL_PORT: String(fixedPorts.desktopPortsTunnel),
+        THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopPortsLan),
       },
     });
     const address = running.local.server.address();
@@ -94,7 +95,7 @@ test('SEC-19 startDesktop({ port: 0 }) reports the assigned local port', async (
     assert.equal(running.localPort, bound);
     assert.notEqual(bound, 0);
     assert.notEqual(bound, configured, 'programmatic port 0 must not bind the env port');
-    assert.equal(running.tunnelPort, 18111);
+    assert.equal(running.tunnelPort, fixedPorts.desktopPortsTunnel);
     const display = await get(bound, `127.0.0.1:${bound}`, '/display');
     assert.equal(display.status, 200);
     const control = await get(bound, `127.0.0.1:${bound}`, '/control');
@@ -118,11 +119,11 @@ test('SEC-19 rejects a programmatic port other than 0 before listen', async () =
   try {
     await assert.rejects(
       () => startDesktop({
-        port: 9090,
+        port: fixedPorts.desktopPortsRefusedProgrammatic,
         env: {
           THECLOCKPOKER_DATA_DIR: dir,
-          THECLOCKPOKER_TUNNEL_PORT: '18111',
-          THECLOCKPOKER_LAN_PORT: '18112',
+          THECLOCKPOKER_TUNNEL_PORT: String(fixedPorts.desktopPortsTunnel),
+          THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopPortsLan),
         },
       }),
       /only port 0/,
@@ -135,7 +136,7 @@ test('SEC-19 rejects a programmatic port other than 0 before listen', async () =
 
 test('SEC-19 rejects port 0 before listen when a tunnel token is configured', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-port-tunnel-'));
-  const tunnel = 18113;
+  const tunnel = fixedPorts.desktopPortsTokenTunnel;
   writeFileSync(join(dir, 'tunnel-token'), 'example-token\n', { mode: 0o600 });
   try {
     await assert.rejects(
@@ -144,7 +145,7 @@ test('SEC-19 rejects port 0 before listen when a tunnel token is configured', as
         env: {
           THECLOCKPOKER_DATA_DIR: dir,
           THECLOCKPOKER_TUNNEL_PORT: String(tunnel),
-          THECLOCKPOKER_LAN_PORT: '18114',
+          THECLOCKPOKER_LAN_PORT: String(fixedPorts.desktopPortsTokenLan),
         },
       }),
       /tunnel token/,

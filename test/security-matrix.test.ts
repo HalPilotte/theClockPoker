@@ -12,6 +12,7 @@ import { DialogService } from '../src/desktop/dialogs.js';
 import { parseDesktopPort } from '../src/desktop/ports.js';
 import { sseHeartbeatMs } from '../src/desktop/sse.js';
 import { startDesktop } from '../src/desktop/runtime.js';
+import { fixedPorts } from './helpers/fixed-ports.js';
 import { DOCUMENT_CSP, HSTS } from '../src/desktop/tunnel-policy.js';
 import { OFFLINE_BADGE, offlineBadge, tunnelStatusForWindow } from '../src/desktop/tunnel-status.js';
 import { tunnelTokenPaths } from '../src/desktop/tunnel-config.js';
@@ -82,8 +83,8 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     }
 
     const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-sec1-'));
-    const tunnel = 18101;
-    const lan = 18102;
+    const tunnel = fixedPorts.sec1Tunnel;
+    const lan = fixedPorts.sec1Lan;
     let running: DesktopHandle | null = null;
     try {
       running = await startDesktop({
@@ -304,7 +305,7 @@ describe('T-206 SEC-1 through SEC-14', { concurrency: 1 }, () => {
     try {
       assert.equal(sseHeartbeatMs(), 15_000);
       assert.throws(() => sseHeartbeatMs(30_001), /30 seconds or less/);
-      assert.throws(() => createDesktopServers({ dataDir: fx.dir, localPort: 18080, tunnelPort: 18081, heartbeatMs: 31_000 }), /30 seconds/);
+      assert.throws(() => createDesktopServers({ dataDir: fx.dir, localPort: fixedPorts.heartbeatSecLocal, tunnelPort: fixedPorts.heartbeatSecTunnel, heartbeatMs: 31_000 }), /30 seconds/);
 
       for (const path of ['/display', '/api/state', '/api/events']) {
         const closed = await call(fx.ports.tunnelPort, 'GET', path, { host: 'clock.example.com' });

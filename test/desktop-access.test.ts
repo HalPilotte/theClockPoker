@@ -11,6 +11,7 @@ import { configFile } from '../src/paths.js';
 import { writeTunnelFields } from '../src/desktop/tunnel-config.js';
 import { fetchJwksDocument, JWKS_MAX_BYTES } from '../src/desktop/access-jwt.js';
 import { sseHeartbeatMs } from '../src/desktop/sse.js';
+import { fixedPorts } from './helpers/fixed-ports.js';
 import { DOCUMENT_CSP, HSTS } from '../src/desktop/tunnel-policy.js';
 import { APP_ROUTES, createDesktopServers, type DesktopHandle } from '../src/server.js';
 
@@ -43,7 +44,7 @@ test('sse heartbeat is 15 seconds and rejects a value above 30 seconds', () => {
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-beat-'));
   try {
     assert.throws(
-      () => createDesktopServers({ dataDir: dir, localPort: 18080, tunnelPort: 18081, heartbeatMs: 31_000 }),
+      () => createDesktopServers({ dataDir: dir, localPort: fixedPorts.heartbeatAccessLocal, tunnelPort: fixedPorts.heartbeatAccessTunnel, heartbeatMs: 31_000 }),
       /30 seconds or less/,
     );
   } finally {
