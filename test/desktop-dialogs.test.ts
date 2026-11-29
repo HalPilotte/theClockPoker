@@ -144,7 +144,7 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
   }, 'clockdialog://app/pin.html');
   assert.deepEqual(opened, [
     { action: 'deny' },
-    { action: 'allow' },
+    { action: 'deny' },
     { action: 'deny' },
     { action: 'deny' },
   ]);
@@ -172,6 +172,27 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
   ]) {
     assert.doesNotMatch(readFileSync(join(root, file), 'utf8'), /console\./, file);
   }
+});
+
+test('dialog setWindowOpenHandler denies every URL', () => {
+  const pin = dialogOpenDecisions('clockdialog://app/pin.html', [
+    'clockdialog://app/pin.html',
+    'clockdialog://app/reset.html',
+    'https://example.com',
+    'about:blank',
+  ]);
+  assert.deepEqual(pin, [
+    { action: 'deny' },
+    { action: 'deny' },
+    { action: 'deny' },
+    { action: 'deny' },
+  ]);
+  assert.deepEqual(dialogOpenDecisions('clockdialog://app/reset.html', ['clockdialog://app/reset.html']), [
+    { action: 'deny' },
+  ]);
+  assert.deepEqual(dialogOpenDecisions('clockdialog://app/tunnel.html', ['clockdialog://app/tunnel.html']), [
+    { action: 'deny' },
+  ]);
 });
 
 test('SEC-18 canonical lookup misses return no file', () => {
@@ -870,6 +891,17 @@ function invoked(source: string): string[] {
 function secretFree(value: unknown, secrets: string[]): boolean {
   const text = JSON.stringify(value);
   return secrets.every((secret) => secret.length === 0 || !text.includes(secret));
+}
+
+function dialogOpenDecisions(page: string, urls: string[]): { action: string }[] {
+  const decisions: { action: string }[] = [];
+  attachContentsGuards({
+    setWindowOpenHandler(handler) {
+      for (const url of urls) decisions.push(handler({ url }));
+    },
+    on() {},
+  }, page);
+  return decisions;
 }
 
 function preventable(): Preventable & { prevented: boolean } {
