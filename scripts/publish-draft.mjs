@@ -57,15 +57,21 @@ if (publish === 'false') {
 if (!process.env.GH_TOKEN) fail('GH_TOKEN is empty');
 
 const tag = `v${version}`;
-const view = gh(['release', 'view', tag, '--repo', repo, '--json', 'isDraft,assets']);
+const view = gh(['release', 'view', tag, '--repo', repo, '--json', 'isDraft,assets,targetCommitish']);
 let existing = null;
+let draftSha = '';
 if (view.status !== 0) {
   const err = `${view.stderr ?? ''}`;
   if (!/not found/i.test(err)) fail(err.trim() || 'gh release view failed');
 } else {
   const parsed = JSON.parse(view.stdout);
   if (parsed.isDraft === false) fail('refusing to upload over a published release');
+  draftSha = typeof parsed.targetCommitish === 'string' ? parsed.targetCommitish : '';
   existing = new Set((parsed.assets ?? []).map((asset) => asset.name));
+}
+
+if (existing !== null && draftSha !== target) {
+  fail(`refusing to use a draft built from another commit`);
 }
 
 if (publish === 'true') {
