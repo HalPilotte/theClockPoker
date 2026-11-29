@@ -1,0 +1,193 @@
+# Windows release review
+
+Binding. This file is the Windows check of the exact unsigned installer on a draft release. It does not add the workflow, the static test, or the screenshot capture. The later implementation has to match it.
+
+"MUST" and "MUST NOT" are that gate. A dispatch that has not run is UNVERIFIED until both jobs are green and Reviewer records gate B.
+
+The decision is [ADR 0002](../adr/0002-windows-release-review-on-hosted-runner.md). Operator steps are in [the public-release runbook](../runbooks/public-release.md). The click-through this job reuses is [the packaged E2E harness contract](packaged-e2e-harness.md). Distribution stays in [ADR 0001](../adr/0001-public-distribution.md).
+
+This contract is written against the public tree at `2f52ccb`. Placeholders are not credentials. `expected_sha256` is the digest Reviewer recorded for the draft exe. No token, no secret value, and no digest of a secret belongs in the workflow, the job summary, the log, or this file.
+
+The workflow file is `.github/workflows/windows-release-review.yml`. It is not an input on `release.yml`, and `release.yml` does not call it.
+
+## WRR-1. Trigger
+
+The only trigger is `on: workflow_dispatch`. The file MUST NOT declare `pull_request`, `pull_request_target`, `push`, `workflow_call`, `workflow_run`, or `schedule`.
+
+This workflow is not a required status check on `main`. Adding it to the ruleset is outside this contract.
+
+## WRR-2. Inputs
+
+`release_id`, `expected_sha256`, and `expected_target` are required. `asset_name` is optional and defaults to `theClockPoker-windows-x64.exe`.
+
+| Input | Format |
+| --- | --- |
+| `release_id` | A numeric string: one or more digits, nothing else. |
+| `expected_sha256` | 64 lowercase hex characters. This is the digest Reviewer recorded for `asset_name`. |
+| `expected_target` | The full commit SHA: 40 lowercase hex characters. |
+| `asset_name` | A single file name. No slash, no backslash, not empty, not `.` and not `..`. When the input is omitted, the default name applies. |
+
+The first step of `fetch` checks these formats and exits non-zero on a mismatch. That step performs no network call. No earlier step contacts the network.
+
+## WRR-3. Permissions, secrets, and concurrency
+
+Top-level permissions are exactly `permissions: {}`. Each job declares its own. The file contains no `environment:` key.
+
+The file contains no `secrets.` reference other than `secrets.GITHUB_TOKEN`, and only the `fetch` job may contain that reference. Prefer `github.token`. There is no PAT and no new secret. The `release` environment is not used.
+
+```yaml
+concurrency:
+  group: windows-release-review-${{ inputs.release_id }}
+  cancel-in-progress: false
+```
+
+Every job sets `timeout-minutes`. `fetch` is 10. `review` is 45.
+
+Every third-party `uses:` is a full 40-character commit SHA, with the version tag in a trailing comment, the same way `release.yml` and `e2e-packaged.yml` pin actions. A floating tag such as `@v4` is not allowed in this file. A `uses:` of a local workflow path is not an action SHA.
+
+`fetch` starts at `permissions: contents: read`. See [WRR-8](#wrr-8-pre-approved-permission-raise) for the one pre-approved change. `review` is `permissions: contents: read`.
+
+## WRR-4. Job `fetch`
+
+`fetch` runs on `ubuntu-latest`. It does not execute the installer.
+
+It reads the release by id, with GET only:
+
+- `GET /repos/${{ github.repository }}/releases/${{ inputs.release_id }}`
+- `GET /repos/${{ github.repository }}/releases/assets/<asset_id>` with `Accept: application/octet-stream`
+
+The job fails unless `draft` is true and `target_commitish` equals `expected_target`. It finds the asset whose name is `asset_name` and the asset whose name is `SHA256SUMS`, and it downloads both by asset id through the second call. It does not use `browser_download_url`.
+
+It computes the sha256 of the exe. That digest, the hex on the `SHA256SUMS` line for `asset_name`, and `expected_sha256` MUST be the same value. Compare the hex as lowercase. The line format is `sha256sum`: 64 hex characters, two spaces, then the file name. A missing line, a second line for that name, or a hex field that is not 64 hex characters fails the job.
+
+The job summary records the release id, the tag, the target, the asset id, the asset size, and the digest.
+
+The job uploads the exe and `SHA256SUMS` as the artifact `draft-installer-${{ inputs.release_id }}` with `retention-days: 3`.
+
+## WRR-5. The file is read-only
+
+In `.github/workflows/windows-release-review.yml`, the following are forbidden:
+
+- Any HTTP method other than GET.
+- `gh release create`, `gh release edit`, `gh release upload`, and `gh release delete`.
+- `gh api` with `-X` or `--method` set to anything other than GET.
+- `gh` `-f` or `-F` fields.
+- `git push`.
+- `actions/upload-release-asset`, or any other action whose effect is to upload a release asset.
+
+The API calls are the two GETs in [WRR-4](#wrr-4-job-fetch). Another API call is a change under [WRR-20](#wrr-20-change-control).
+
+## WRR-6. Job `review`
+
+`review` runs on `windows-latest`, `needs: fetch`, with `permissions: contents: read`. The label stays `windows-latest`.
+
+The job does not reference `github.token` or `secrets.GITHUB_TOKEN`. Checkout and `actions/download-artifact` are the only steps that may use the Actions token. Checkout uses `ref: ${{ inputs.expected_target }}`.
+
+The job downloads `draft-installer-<release_id>`, recomputes the sha256 of the exe, and fails unless that digest equals `expected_sha256`. This check runs before the installer is started.
+
+The steps that install, run the click-through, and uninstall remove `GITHUB_TOKEN` and `GH_TOKEN` from the environment before they start the installer. The token that read the draft stays in `fetch`.
+
+`actions/setup-node` at Node 22, pinned as in [WRR-3](#wrr-3-permissions-secrets-and-concurrency), is allowed. It is not a build step.
+
+## WRR-7. Authenticode
+
+The job runs `Get-AuthenticodeSignature` on the exe and writes the status to the job summary. `NotSigned` is expected for 0.1.0 and is not a failure. A missing status in the summary fails the job.
+
+## WRR-8. Pre-approved permission raise
+
+GitHub shows a draft release only to a caller with push access, so `fetch` is expected to need `contents: write`. The workflow starts at `contents: read`. If a run shows the draft is invisible (HTTP 404), the only change is to raise the `fetch` job to `contents: write`. The pull request that does that records the run URL. [ADR 0002](../adr/0002-windows-release-review-on-hosted-runner.md) pre-approves that raise. It does not need a contract amendment. No other job's permissions change with it. The static test in [WRR-18](#wrr-18-static-test) accepts `contents: read` or `contents: write` on `fetch`, and accepts no other permission on that job.
+
+## WRR-9. Silent install
+
+Install with:
+
+```text
+Start-Process -FilePath <exe> -ArgumentList '/S' -Wait -PassThru
+```
+
+`<exe>` is the file from the artifact. A nonzero exit code fails the job.
+
+## WRR-10. Installed path
+
+Resolve the installed exe from the Uninstall registry. Search HKCU, then HKLM. Use the entry whose DisplayName is `theClockPoker`. The exe path is that entry's InstallLocation joined with `theClockPoker.exe`. If HKCU has such an entry, do not also take one from HKLM. If the hive that is used has more than one entry with that DisplayName, the job fails. If no entry exists, or the joined path is not a file, the job fails. The workflow does not hardcode an install path.
+
+## WRR-11. Click-through
+
+The job does not build and does not pack. It does not run `npm run build`, `electron-builder`, or `scripts/electron-builder-run.mjs`.
+
+After `npm ci --ignore-scripts` and `npx playwright install chromium`, it runs `npm run test:e2e:packaged` with `THECLOCKPOKER_E2E_EXECUTABLE` set to the installed exe from [WRR-10](#wrr-10-installed-path) and `THECLOCKPOKER_E2E_RELEASE_REVIEW` set to `1`. The checkout is the commit `expected_target`.
+
+At this tree, `e2e/packaged/harness.ts` imports `dist/src/packaging/fuses.js`. The implementation MUST keep the command list above sufficient when `THECLOCKPOKER_E2E_EXECUTABLE` is set. Adding `npm run build` or a pack step requires a contract amendment first.
+
+## WRR-12. Screenshots
+
+When `THECLOCKPOKER_E2E_RELEASE_REVIEW` is `1`, the click-through writes these four PNGs, and no other PNG, under `e2e/packaged/artifacts/release-review/`:
+
+| File | What the picture shows |
+| --- | --- |
+| `01-controller.png` | The controller. |
+| `02-display.png` | The display. |
+| `03-high-hand-setup-saved.png` | High Hand Setup after Save, with the saved state visible. |
+| `04-pin-modal.png` | The Set / Change Staff PIN modal, with the heading and the fields visible. |
+
+When the variable is unset, that capture is off. The pull-request matrix does not set it, and that matrix stays as it is. If any of the four files is missing, `review` fails. The workflow text names each of the four files.
+
+## WRR-13. Review artifact
+
+The job uploads the artifact `windows-release-review-${{ inputs.release_id }}`. The artifact holds the four screenshots and the Playwright report and traces. `retention-days` is 30. The upload step uses `if: always()`.
+
+## WRR-14. Uninstall
+
+After the upload, a step with `if: always()` uninstalls. It runs the UninstallString from the registry entry in [WRR-10](#wrr-10-installed-path), plus `/S`, and waits. The job then fails unless the install directory and that Uninstall registry key are gone. When the install created neither, they are already gone and that check passes.
+
+Files under `%LOCALAPPDATA%\theClockPoker` may remain. The job summary reports whether that directory is present. The job does not fail because it remains.
+
+## WRR-15. What a green `review` job includes
+
+A green `review` job has recomputed the digest, reported the Authenticode status, installed, run the click-through, found all four PNGs, uploaded the artifact, and removed the install directory and the Uninstall key. A skipped uninstall is a failure.
+
+## WRR-16. New bytes
+
+A new draft upload is new bytes. The recorded `expected_sha256` is for one exe. A later upload of `asset_name` needs a new dispatch. An older green run does not cover the new bytes.
+
+## WRR-17. The run does not publish
+
+The workflow does not publish the release, does not upload a release asset, and does not attach the `release` environment. A green run leaves the release a draft.
+
+## WRR-18. Static test
+
+The implementation adds `test/windows-release-review-workflow.test.ts` in the same change as the workflow. The test parses `.github/workflows/windows-release-review.yml` and asserts every rule in this contract that is visible in that file:
+
+- The trigger is `workflow_dispatch` only.
+- Top-level `permissions: {}`, job permissions as in [WRR-3](#wrr-3-permissions-secrets-and-concurrency) and [WRR-8](#wrr-8-pre-approved-permission-raise), and no `environment:` key.
+- No `secrets.` name other than `secrets.GITHUB_TOKEN`, and that name only inside `fetch`.
+- GET only, and none of the release-mutation commands in [WRR-5](#wrr-5-the-file-is-read-only).
+- No `electron-builder`.
+- The required inputs, their required flags, and the `asset_name` default.
+- The concurrency group and `cancel-in-progress: false`.
+- `timeout-minutes` 10 on `fetch` and 45 on `review`.
+- The artifact names `draft-installer-<release_id>` and `windows-release-review-<release_id>`, and the retention days.
+- The four screenshot names.
+- `THECLOCKPOKER_E2E_RELEASE_REVIEW` and `THECLOCKPOKER_E2E_EXECUTABLE`.
+- Checkout `ref` set from `inputs.expected_target`.
+
+The test runs under `npm test` with the other node tests. It does not dispatch the workflow. This workflow is still not a required check.
+
+## WRR-19. Gate B
+
+Reviewer passes the run only when all of these are true:
+
+- `fetch` and `review` are both green.
+- The digest in the job summary equals the digest Reviewer recorded.
+- The four screenshots show the screens named in [WRR-12](#wrr-12-screenshots).
+- Uninstall passed.
+
+Reviewer records the run URL. That record is gate B PASS. Anything short of that is not a pass. Publish waits on that record and on Hal's go, as the runbook says.
+
+## WRR-20. Change control
+
+An edit to permissions, to triggers, or to the `fetch` job's API calls requires an amendment of this contract first. The one exception is the raise in [WRR-8](#wrr-8-pre-approved-permission-raise).
+
+## WRR-21. Limits
+
+The `review` runner is `windows-latest`, which is Windows Server, not a consumer Windows 10 or Windows 11 PC. The run does not exercise SmartScreen or Defender prompts for the unsigned exe. Gate B proves install, launch, click-through, and uninstall of these exact bytes. It proves nothing further.
