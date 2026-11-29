@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -54,6 +57,25 @@ function anchors(html: string): Anchor[] {
 
 function assetUrl(map: Map<string, string>, key: keyof typeof ASSET_NAMES): string {
   return `${map.get('repo')}/releases/latest/download/${map.get(key)}`;
+}
+
+function codeBlocks(html: string): string[] {
+  return [...html.matchAll(/<code>([^<]*)<\/code>/gi)].map((match) => (match[1] ?? '').trim());
+}
+
+function macVerifyCommands(html: string): string[] {
+  return codeBlocks(html).filter((command) => /\bshasum\b/.test(command));
+}
+
+function assetNamesIn(command: string): string[] {
+  const plain = command.replace(/\\\./g, '.');
+  return [...plain.matchAll(/(?:theClockPoker-[A-Za-z0-9._-]+|SHA256SUMS)\b/g)].map((match) => match[0] ?? '');
+}
+
+const MAC_DISKS = [ASSET_NAMES['mac-arm64'], ASSET_NAMES['mac-x64']] as const;
+
+function macVerifyCommand(name: string): string {
+  return `grep -E '[ *]${name.replaceAll('.', '\\.')}$' SHA256SUMS | shasum -a 256 -c -`;
 }
 
 test('landing page download links use the fixed release asset names', () => {
@@ -158,4 +180,49 @@ test('landing page _headers sends a self-only content security policy', () => {
   assert.match(headers, /Referrer-Policy:\s*no-referrer/);
   const html = readSite('index.html');
   assert.equal(/<script\b/i.test(html), false);
+});
+
+test('macOS verify commands check one fixed asset and not the whole checksum file', () => {
+  const html = readSite('index.html');
+  const commands = macVerifyCommands(html);
+  const allowed = new Set<string>(Object.values(ASSET_NAMES));
+  assert.deepEqual(commands, MAC_DISKS.map((name) => macVerifyCommand(name)));
+  for (const command of commands) {
+    const names = assetNamesIn(command);
+    assert.ok(names.length > 0, command);
+    for (const name of names) assert.equal(allowed.has(name), true, name);
+    assert.equal(names.filter((name) => name.endsWith('.dmg')).length, 1, command);
+  }
+  assert.equal(/shasum\b[^\n]*-c\s+SHA256SUMS\b/.test(html), false);
+  assert.equal(html.includes('--ignore-missing'), false);
+  for (const name of MAC_DISKS) {
+    assert.equal(html.includes(`${name}: OK`), true, name);
+  }
+});
+
+test('one downloaded Mac disk image checks OK', { skip: process.platform === 'win32' }, () => {
+  const commands = macVerifyCommands(readSite('index.html'));
+  const others = [ASSET_NAMES['mac-arm64'], ASSET_NAMES['mac-x64'], ASSET_NAMES.windows];
+  for (const name of MAC_DISKS) {
+    const command = commands.find((line) => assetNamesIn(line).includes(name));
+    if (!command) assert.fail(`missing command for ${name}`);
+    for (const binary of [false, true]) {
+      const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-sums-'));
+      try {
+        const bytes = Buffer.from(`present-${name}-${binary}`);
+        writeFileSync(join(dir, name), bytes);
+        const lines = others.map((entry) => {
+          const body = entry === name ? bytes : Buffer.from(`absent-${entry}`);
+          const hash = createHash('sha256').update(body).digest('hex');
+          return binary ? `${hash} *${entry}` : `${hash}  ${entry}`;
+        });
+        writeFileSync(join(dir, ASSET_NAMES.checksums), `${lines.join('\n')}\n`);
+        const checked: SpawnSyncReturns<string> = spawnSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8' });
+        assert.equal(checked.status, 0, `${name} binary=${binary}\n${checked.stderr}`);
+        assert.equal(checked.stdout, `${name}: OK\n`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }
 });
