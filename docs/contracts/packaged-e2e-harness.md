@@ -135,7 +135,7 @@ The process under test is the packaged `executablePath` from [Build](#build). No
 
 Current Playwright (`_electron.launch` in `playwright-core`, and the 1.59 launch notes) prepends `--inspect=0` and `--remote-debugging-port=0`, then blocks until stderr matches `Debugger listening on ws://`. `EnableNodeCliInspectArguments: false` strips Node's `--inspect` family. The debugger line is never printed, so `_electron.launch` does not attach. Playwright also deletes `NODE_OPTIONS` and `ELECTRON_RUN_AS_NODE` from the child environment. `EnableNodeOptionsEnvironmentVariable: false` would ignore `NODE_OPTIONS` anyway. There is no environment variable that turns the fuse back on, and this contract does not add one.
 
-**Reviewer flag.** The request names `_electron.launch({ executablePath })`. That call and the shipped fuse cannot both be satisfied on current Playwright. This contract keeps the fuse. The harness MUST NOT call `_electron.launch` until a Playwright release attaches without waiting for `Debugger listening on`. When that release is the one the job installs, the harness switches to `_electron.launch({ executablePath, env, args })` and deletes the adapter below. Until then, using `_electron.launch` and flipping the fuse to make it work fails review.
+**Maintainer review.** The request names `_electron.launch({ executablePath })`. That call and the shipped fuse cannot both be satisfied on current Playwright. This contract keeps the fuse. The harness MUST NOT call `_electron.launch` until a Playwright release attaches without waiting for `Debugger listening on`. When that release is the one the job installs, the harness switches to `_electron.launch({ executablePath, env, args })` and deletes the adapter below. Until then, using `_electron.launch` and flipping the fuse to make it work fails maintainer review.
 
 The adapter, in the harness only:
 
@@ -146,6 +146,8 @@ The adapter, in the harness only:
 
 `--disable-gpu` MAY be passed only if a runner cannot paint without it. If it is passed, it is recorded in the job log. It is not a fuse change.
 
+**Binding.** A normal launch, with no debugging flag, prints no `DevTools listening` line and opens no DevTools listener. The suite runs that launch once per OS. It fails if stderr matches `DevTools listening`, or if the process listens on any port other than `<localPort>` and `<tunnelPort>`. The launch that Playwright attaches to passes only `--remote-debugging-port=0`. It MUST NOT pass a fixed port, including `9222`.
+
 The Security menu is not in the DOM. The controller preload MUST NOT grow a channel that opens dialogs. The harness opens a menu item by its existing label, from outside the page:
 
 | Menu | Item label, from `securityMenu()` and `ShellModel.menu()` in `src/desktop/layout.ts` |
@@ -155,7 +157,7 @@ The Security menu is not in the DOM. The controller preload MUST NOT grow a chan
 | Security | `Tunnel Setup` |
 | Display | `Toggle TV Fullscreen` |
 
-On macOS the menu bar process name is `theClockPoker`. On Windows the same labels are the window menu. The harness uses the OS accessibility API (System Events on macOS, UI Automation on Windows) to click the item. If a runner denies that permission, the job fails. The implementation MUST NOT work around the denial by enabling `EnableNodeCliInspectArguments`, by adding an eval hook, or by adding an environment variable that runs main-process code. That denial is a Reviewer item, not a silent fallback.
+On macOS the menu bar process name is `theClockPoker`. On Windows the same labels are the window menu. The harness uses the OS accessibility API (System Events on macOS, UI Automation on Windows) to click the item. If a runner denies that permission, the Security flow fails. A skipped Security flow is a failure, never a pass. That includes `test.skip`, `test.fixme`, and any conditional return that does not open `Set / Change Staff PIN`. The implementation MUST NOT work around the denial by enabling `EnableNodeCliInspectArguments`, by adding an eval hook, or by adding an environment variable that runs main-process code. Maintainer review does not turn a skip into a pass.
 
 `Open/Move TV Display` stays disabled when the runner has one display. The sweep does not have to move the TV.
 
@@ -175,7 +177,9 @@ Chromium's `--user-data-dir` is not the mechanism. Nothing in `resolveDesktopDat
 
 The three fuses that look related do not block this variable. `EnableNodeOptionsEnvironmentVariable` disables `NODE_OPTIONS` only. `RunAsNode` disables `ELECTRON_RUN_AS_NODE`. `EnableNodeCliInspectArguments` disables Node's inspect flags. Application code inside the asar still reads `process.env.THECLOCKPOKER_DATA_DIR`.
 
-**Reviewer flag.** `THECLOCKPOKER_DATA_DIR` already redirects a production install. Anyone who can set the environment of an installed app can already point it at another folder. The harness reuses that variable. It does not add a second one, does not read `NODE_OPTIONS`, and does not set `ELECTRON_RUN_AS_NODE`. A hostile environment cannot do more through this harness than it can already do through the shipped app. Do not "fix" that by disabling a fuse.
+**Maintainer review.** `THECLOCKPOKER_DATA_DIR` already redirects a production install. Anyone who can set the environment of an installed app can already point it at another folder. The harness reuses that variable. It does not add a second one, does not read `NODE_OPTIONS`, and does not set `ELECTRON_RUN_AS_NODE`. A hostile environment cannot do more through this harness than it can already do through the shipped app. Do not "fix" that by disabling a fuse.
+
+**Binding.** The default data directory, the one used when `THECLOCKPOKER_DATA_DIR` is unset, MUST NOT change during the run. On macOS that directory is `~/Library/Application Support/theClockPoker`. On Windows it is `%LOCALAPPDATA%\theClockPoker`. Before the first launch and after the last teardown, the harness records it without reading file bytes. It is either absent both times, or the directory mtime is the same and the sorted listing is the same. The listing is each entry's name and that entry's mtime. A created, renamed, or rewritten entry fails the run.
 
 The directory MUST exist and be listable before launch. `assertNoTrialFiles` refuses startup when it cannot list the directory, when any `clock.db`, `clock.db-wal`, or `clock.db-shm` name is present, and when `config.json` is present without `theclockpoker.sqlite` (SEC-17). An empty directory is accepted. The harness MUST NOT leave a `config.json` in the temp dir unless `theclockpoker.sqlite` is already beside it.
 
@@ -382,12 +386,13 @@ Abort any browser request whose host is not `127.0.0.1`. A 401 from `POST /api/l
 
 ### Blank detection
 
-A window or modal is blank when any of these is true. All four run.
+A window or modal is blank when any of these is true. All five run.
 
 1. The required heading is not visible within 5 seconds of `domcontentloaded`. Visible means attached, not `hidden`, and a bounding box with both width and height greater than 0. A dialog that stays on `show: false` fails here.
 2. A required input or primary button from the selector contract is not visible the same way.
 3. `document.body.innerText.trim()` is empty.
-4. A PNG screenshot of that page has a luminance standard deviation below `4.0`. Luminance is `0.2126 R + 0.7152 G + 0.0722 B` on every pixel. Population standard deviation. A flat white, flat black, or flat theme-color frame fails. A frame that has drawn a heading and an input does not.
+4. A PNG screenshot, with each channel quantized to 16 levels, has fewer than 8 distinct colours. A flat frame has one colour. A heading plus an input does not.
+5. The same PNG has a luminance standard deviation below `4.0`. Luminance is `0.2126 R + 0.7152 G + 0.0722 B` on every pixel. Population standard deviation. A flat white, flat black, or flat theme-color frame fails. A frame that has drawn a heading and an input does not.
 
 The decoder lives in the harness. A devDependency that decodes PNG is allowed. A production dependency is not.
 
@@ -414,7 +419,7 @@ The test fails on any of the following. An allowlisted message does not fail.
 
 `source` is one of `console`, `pageerror`, `csp`, `requestfailed`, `main-stderr`. `pattern` is a regular expression that matches the whole message: it starts with `^` and ends with `$`. A file that contains anything else fails the suite, so a broad pattern cannot land by accident.
 
-The list starts empty. Adding an entry needs Reviewer approval in the pull request that adds it. The reason says what emits the line and why it is not a product bug. Do not allowlist a stylesheet 404, a CSP violation, a preload failure, or `cloudflared`.
+The list starts empty. Adding an entry needs maintainer review in the pull request that adds it. The reason says what emits the line and why it is not a product bug. Do not allowlist a stylesheet 404, a CSP violation, a preload failure, or `cloudflared`.
 
 ## Artifacts
 
@@ -441,7 +446,7 @@ A later bug follows the same rule. The test name starts with `bug-`.
 
 ## CI wiring contract
 
-New workflow `.github/workflows/e2e-packaged.yml`. It is the only definition of the job. `release.yml` calls it. Do not copy the steps into a second file.
+The job is defined once, in the reusable workflow `.github/workflows/e2e-packaged.yml`. `ci.yml` and `release.yml` call that file. Do not copy the steps into a second file.
 
 ```yaml
 name: e2e-packaged
@@ -451,10 +456,6 @@ on:
       full:
         type: boolean
         default: false
-  push:
-    branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
@@ -469,31 +470,40 @@ jobs:
         runner: [macos-14, windows-latest]
 ```
 
-The status check names are exactly `e2e-packaged (macos-14)` and `e2e-packaged (windows-latest)`. The job `name` above is what produces them. Do not add a second matrix dimension. Do not rename the job. Do not replace `macos-14` with `macos-latest`. Do not replace the matrix value `windows-latest` with a dated runner label. The string in the matrix is the string in the check name.
+The reusable workflow's own triggers are `workflow_call` and `workflow_dispatch`. It does not declare `pull_request` or `push`. Those events stay on `ci.yml`, which already has them. The matrix job `name` stays `e2e-packaged (${{ matrix.runner }})`. Do not add a second matrix dimension. Do not rename that job. Do not replace `macos-14` with `macos-latest`. Do not replace the matrix value `windows-latest` with a dated runner label.
 
-Triggers match `ci.yml`'s `test` job: pull request `opened`, `synchronize`, `reopened`, `ready_for_review`; push to `main`; `workflow_dispatch`. Plus `workflow_call` for `release.yml`.
+`ci.yml` calls the reusable workflow from a job whose id is exactly `e2e`:
 
-There is no `paths` filter and no `paths-ignore` filter, on the workflow or on the job. A filter that skips the workflow leaves a required check pending, and a pending required check blocks every docs-only pull request. The job always runs. Docs-only handling is a step inside the job.
+```yaml
+e2e:
+  uses: ./.github/workflows/e2e-packaged.yml
+```
+
+GitHub names a called job `<caller job id> / <called job name>`. The required status-check names are therefore exactly `e2e / e2e-packaged (macos-14)` and `e2e / e2e-packaged (windows-latest)`. A direct `workflow_dispatch` of the reusable file has no caller, so its checks omit the `e2e /` prefix. The ruleset uses the prefixed names, which are the ones `ci.yml` reports.
+
+`release.yml` calls the same reusable workflow from a job whose id is also `e2e`, with `full: true`. The `checksums` job `needs` that caller, together with the pack jobs. `needs` cannot name a job that lives in another workflow file, so `checksums` needs the caller in `release.yml`, not the matrix job inside the reusable file. A green `checksums` includes a green packaged click-through. Both matrix legs run on every `release.yml` dispatch, including `targets: win` and `targets: mac`.
+
+The reusable workflow declares `permissions: contents: read` and no secrets. Callers MUST NOT set `secrets: inherit`. The `release.yml` caller has no `environment` key, so it does not attach the `release` environment and does not receive the signing secrets. That caller builds the unsigned `--dir` pack in [Build](#build). The signed macOS jobs stay as they are.
+
+`release.yml` today does not create a GitHub Release. Any job that creates a draft, now or later, MUST `needs` the `e2e` caller in that same file and MUST run only when `needs.e2e.result == 'success'`. A skipped or failed result does not create a draft.
+
+There is no `paths` filter and no `paths-ignore` filter on `ci.yml`'s `e2e` caller, on `release.yml`'s `e2e` caller, or on the reusable workflow. A filter that skips the caller leaves the required check pending, and a pending required check blocks every docs-only pull request. The caller always runs. The docs-only no-op stays inside the reusable job.
 
 A pull request or push is docs-only when `git diff --name-only` of the change is non-empty and every path matches `^docs/`. Compare `origin/<base>...HEAD` on `pull_request` (fetch the base first). Compare `github.event.before` to `github.sha` on `push`. If `before` is all zeros, it is not docs-only. An empty diff is not docs-only. `workflow_dispatch` is never docs-only. `workflow_call` with `full: true` is never docs-only.
 
-On a docs-only run, a step sets an output and every later step is conditional on that output. The job's conclusion is success. It does not build and does not launch. Later steps are skipped inside a successful job. The job itself is not skipped. A skipped job is not this no-op.
+On a docs-only run, a step inside the reusable job sets an output and every later step is conditional on that output. The called job's conclusion is success. It does not build and does not launch. Later steps are skipped inside a successful job. The job itself is not skipped. A skipped job is not this no-op. The `e2e` caller succeeds with it, so the prefixed checks are success.
 
-Do not copy the `macos` job's draft skip. A draft that is not docs-only runs the suite. A draft that is docs-only takes the success no-op.
+Do not copy the `macos` job's draft skip onto `e2e`. A draft that is not docs-only runs the suite. A draft that is docs-only takes the success no-op.
 
-Concurrency, one group per runner and ref, `cancel-in-progress: true`:
+Concurrency, on the reusable job, one group per runner and ref, `cancel-in-progress: true`:
 
 ```text
 e2e-packaged-${{ matrix.runner }}-${{ github.event.pull_request.number || github.ref }}
 ```
 
-`permissions: contents: read` at the workflow level. No `environment` key. No secrets. No `pull_request_target`.
+No `environment` key on the reusable workflow or on either caller. No `pull_request_target`.
 
-Every `uses:` is a full commit SHA, with the `v4` tag in a trailing comment. That means `actions/checkout`, `actions/setup-node`, and `actions/upload-artifact`. Do not float `@v4` in this workflow. The existing `ci.yml` and `release.yml` use tags. This contract does not retarget those lines. The new workflow does not copy the tags.
-
-`release.yml` gains a job that `uses` this workflow with `full: true` and does not pass secrets. That job has no `environment` key, so it does not take the `release` environment and does not see signing secrets. The `checksums` job `needs` that caller job as well as the pack jobs. `checksums` already sits in front of a draft in the runbook: the runbook will not draft unless the pack jobs and `checksums` are green. Making `checksums` need this job means a green `checksums` includes a green packaged click-through.
-
-`release.yml` today does not create a GitHub Release. Any job that creates a draft, now or later, MUST `needs` the e2e caller and MUST run only when `needs.<e2e job>.result == 'success'`. A skipped or failed e2e result MUST NOT create a draft. Both matrix legs run on every `release.yml` dispatch, including `targets: win` and `targets: mac`. A partial draft does not skip a leg.
+Every `uses:` of an action is a full commit SHA, with the `v4` tag in a trailing comment. That means `actions/checkout`, `actions/setup-node`, and `actions/upload-artifact`. Do not float `@v4` in the reusable workflow. The existing `ci.yml` and `release.yml` use tags. This contract does not retarget those lines. The reusable workflow does not copy the tags. The `uses:` that points at `.github/workflows/e2e-packaged.yml` is a local path, not an action SHA.
 
 The dev-Electron commands (`electron .`, `npm run electron`, `npm run smoke:electron`) and the Xvfb smoke (`scripts/pack-dir.mjs` running `xvfb-run` on `scripts/packaged-smoke.mjs`) are not this gate. They MAY stay as the listener and SQLite smoke. A release whose only window evidence is that smoke is not releasable.
 
@@ -501,15 +511,15 @@ The dev-Electron commands (`electron .`, `npm run electron`, `npm run smoke:elec
 
 The check has to exist and be green before anyone marks it required. Marking it required first would leave it pending and block every pull request.
 
-1. The implementation pull request adds the `e2e-packaged` job. The check names are exactly `e2e-packaged (macos-14)` and `e2e-packaged (windows-latest)`.
-2. That job runs green on `main` at least once. The run MUST be a real packaged click-through. A docs-only success no-op does not count. `workflow_dispatch` on `main` counts when it executed the suite.
+1. The implementation pull request adds the reusable workflow and the `ci.yml` caller whose id is `e2e`. The check names are exactly `e2e / e2e-packaged (macos-14)` and `e2e / e2e-packaged (windows-latest)`.
+2. Those two checks run green on `main` at least once. The run MUST be a real packaged click-through from `ci.yml`, so the names above are the ones that went green. A docs-only success no-op does not count. A direct `workflow_dispatch` of the reusable file does not count, because that run omits the `e2e /` prefix.
 3. After that green run, and not before, the maintainer adds those two names to the `main` branch ruleset's required status checks, next to `test` and `macos`.
-4. Until step 3, Reviewer enforces the gate by hand: a non-docs pull request is not approved while either check is missing or red.
+4. Until step 3, the maintainer enforces the gate by hand: a non-docs pull request is not approved while either check is missing or red.
 
-The docs-only path is inside the job, not on the trigger, so that after step 3 a docs-only pull request still reports both checks as success. A trigger-level path filter would leave them pending, and the ruleset would block the pull request.
+The docs-only no-op stays inside the reusable job, not on the caller's trigger, so that after step 3 a docs-only pull request still reports both prefixed checks as success. A trigger-level path filter would leave them pending, and the ruleset would block the pull request.
 
 ## Out of scope
 
-Reviewer's run on the exact signed and notarized macOS artifact, and on the unsigned Windows exe from the draft, is a separate manual gate. The automated job builds an ad-hoc macOS dir and an unpacked Windows dir. It does not notarize, and it does not replace that review. Reviewer clicks the same flows on those draft artifacts and keeps the screenshots with the review. The runbook requires the screenshots before anyone publishes.
+The maintainer's review of the exact signed and notarized macOS artifact, and of the unsigned Windows exe from the draft, is a separate manual gate. The automated job builds an ad-hoc macOS dir and an unpacked Windows dir. It does not notarize, and it does not replace that review. The maintainer clicks the same flows on those draft artifacts and keeps the screenshots with the review. The runbook requires the screenshots before anyone publishes.
 
 Also out of scope: Linux packs, auto-update, Windows code signing, a LAN listener, and a tunnel connect to Cloudflare.
