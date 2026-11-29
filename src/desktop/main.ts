@@ -7,7 +7,7 @@ import type { DesktopHandle } from '../server.js';
 import { bootDesktopIpc } from '../config-file.js';
 import { applyRestrictiveAcl } from './acl.js';
 import { bindDesktopUserData } from './data-dir.js';
-import { dialogAssetFile, dialogPageUrl, DIALOG_SCHEME, resolveDialogRequest } from './dialog-protocol.js';
+import { classifyDialogRequest, dialogAssetPath, dialogPageUrl, DIALOG_SCHEME } from './dialog-protocol.js';
 import { DialogService, dialogKindForAction, type DialogKind } from './dialogs.js';
 import { DOCUMENT_CSP } from './tunnel-policy.js';
 import { TvKeepAwake } from './keep-awake.js';
@@ -23,7 +23,10 @@ import { attachContentsGuards, attachSessionGuards, contentWebPreferences, type 
 protocol.registerSchemesAsPrivileged([
   {
     scheme: DIALOG_SCHEME,
-    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+    privileges: {
+      standard: true,
+      secure: true,
+    },
   },
 ]);
 
@@ -72,21 +75,21 @@ void app.whenReady().then(async () => {
     return;
   }
   const origin = `http://127.0.0.1:${runtime.localPort}`;
-  protocol.handle(DIALOG_SCHEME, (request) => {
-    const asset = resolveDialogRequest(request.url);
-    if (!asset) return new Response('Not found', { status: 404 });
-    let bytes: Buffer;
-    try {
-      bytes = readFileSync(dialogAssetFile(asset.relativePath));
-    } catch {
-      return new Response('Not found', { status: 404 });
-    }
-    const headers: Record<string, string> = {
-      'content-type': asset.contentType,
+  const dialogSession = session.fromPartition('clockdialog');
+  dialogSession.protocol.handle(DIALOG_SCHEME, (request) => {
+    const decision = classifyDialogRequest(request.method, request.url);
+    const headers = {
+      'content-type': decision.ok ? decision.contentType : 'text/plain; charset=utf-8',
       'x-content-type-options': 'nosniff',
+      'content-security-policy': DOCUMENT_CSP,
     };
-    if (asset.contentType.startsWith('text/html')) headers['content-security-policy'] = DOCUMENT_CSP;
-    return new Response(new Uint8Array(bytes), { headers });
+    if (!decision.ok) return new Response(null, { status: 404, headers });
+    try {
+      const bytes = readFileSync(dialogAssetPath(app.getAppPath(), decision.relativePath));
+      return new Response(new Uint8Array(bytes), { status: 200, headers });
+    } catch {
+      return new Response(null, { status: 404, headers });
+    }
   });
   console.log(`local listener 127.0.0.1:${runtime.localPort}`);
   console.log(`tunnel listener 127.0.0.1:${runtime.tunnelPort}`);
@@ -208,7 +211,10 @@ void app.whenReady().then(async () => {
       fullscreenable: false,
       resizable: false,
       title: spec.title,
-      webPreferences: contentWebPreferences(preloadPath(spec.preload), app.isPackaged),
+      webPreferences: {
+        ...contentWebPreferences(preloadPath(spec.preload), app.isPackaged),
+        session: dialogSession,
+      },
     });
     dialogs.open(kind, win.id);
     openDialogs.set(kind, win);
@@ -217,7 +223,7 @@ void app.whenReady().then(async () => {
       if (openDialogs.get(kind) === win) openDialogs.delete(kind);
     });
     attachSessionGuards(win.webContents.session as unknown as GuardSession);
-    attachContentsGuards(win.webContents as unknown as GuardContents, '');
+    attachContentsGuards(win.webContents as unknown as GuardContents, dialogPageUrl(kind));
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) win.show();
     });
@@ -225,6 +231,13 @@ void app.whenReady().then(async () => {
       /* A dialog that does not render fails the packaged blank check. */
     });
   };
+
+  ipcMain.handle('pin-dialog:open', (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const controllerId = controller && !controller.isDestroyed() ? controller.id : null;
+    if (!owner || owner.id !== controllerId) return;
+    openDialog('pin');
+  });
 
   const initial = model.layout();
   controller = createWindow(initial.controller, `${origin}/control`, preloadPath('preload-control.cjs'));

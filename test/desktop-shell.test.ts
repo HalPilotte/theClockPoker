@@ -23,7 +23,9 @@ test('Controller preload exposes getTunnelStatus and the TV preload exposes noth
   assert.doesNotMatch(tv, /contextBridge|ipcRenderer|exposeInMainWorld/);
   const exposed = controller.slice(controller.indexOf('exposeInMainWorld'));
   assert.match(exposed, /getTunnelStatus\s*\(/);
-  assert.equal(exposed.match(/:\s*function|\)\s*\{/g)?.length ?? 0, 1);
+  assert.match(exposed, /openPinDialog\s*\(/);
+  assert.match(controller, /pin-dialog:open/);
+  assert.equal(exposed.match(/:\s*function|\)\s*\{/g)?.length ?? 0, 2);
   assert.deepEqual(tunnelStatusForWindow(4, 4), { remote: 'down' });
   assert.equal(tunnelStatusForWindow(9, 4), null);
   assert.equal(tunnelStatusForWindow(4, null), null);

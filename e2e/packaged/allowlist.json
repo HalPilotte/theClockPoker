@@ -3,6 +3,21 @@
     "source": "console",
     "pattern": "^Failed to load resource: the server responded with a status of 401 \\(Unauthorized\\)$",
     "reason": "Chromium logs the expected wrong-PIN POST /api/login 401. The harness contract already excludes that status."
+  },
+  {
+    "source": "console",
+    "pattern": "^The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element\\.$",
+    "reason": "The dialog meta tag keeps the full document CSP, including frame-ancestors. Chromium ignores that one directive in a meta tag. The response header still enforces it."
+  },
+  {
+    "source": "csp",
+    "pattern": "^The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element\\.$",
+    "reason": "The same Chromium note matches the harness CSP scan because it contains the words Content Security Policy. It is not a violation."
+  },
+  {
+    "source": "requestfailed",
+    "pattern": "^GET clockdialog://app/pin\\.html net::ERR_ABORTED$",
+    "reason": "The controller window is not allowed to load clockdialog://app/pin.html. will-navigate cancels it, and the windows spec asserts the page URL does not change."
   }
 ]
 

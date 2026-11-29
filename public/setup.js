@@ -7,8 +7,12 @@ const error = document.querySelector('#error');
 const list = document.querySelector('#list');
 let editing = '';
 
+const openPin = document.querySelector('#open-pin');
+
 function showError(message) {
-  error.textContent = message || '';
+  const needsPin = message === 'PIN not set';
+  error.textContent = needsPin ? 'Set a staff PIN before saving a session.' : (message || '');
+  openPin.hidden = !needsPin;
 }
 
 function payload() {
@@ -86,6 +90,12 @@ form.addEventListener('submit', async (event) => {
 document.querySelector('#cancel').addEventListener('click', () => {
   fill(null);
   showError('');
+});
+
+openPin.addEventListener('click', () => {
+  const host = window.theclockpoker;
+  if (!host || typeof host.openPinDialog !== 'function') return;
+  void host.openPinDialog();
 });
 
 document.querySelector('#sound').addEventListener('change', async (event) => {

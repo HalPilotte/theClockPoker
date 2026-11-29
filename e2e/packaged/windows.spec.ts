@@ -45,4 +45,15 @@ test('every window and modal renders', async ({ app }) => {
   await expect(tunnel.getByTestId('tunnel-save')).toBeVisible();
   assertNotBlank(await app.shoot(tunnel), 'Tunnel Setup');
   expect((await bridge(tunnel)).getSettings).toBe('function');
+
+  const before = control.url();
+  let loadedDialog = false;
+  try {
+    await control.goto('clockdialog://app/pin.html', { timeout: 3000 });
+    loadedDialog = control.url().startsWith('clockdialog:');
+  } catch {
+    loadedDialog = control.url().startsWith('clockdialog:');
+  }
+  expect(loadedDialog).toBe(false);
+  expect(control.url()).toBe(before);
 });

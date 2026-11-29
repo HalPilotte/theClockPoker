@@ -7,9 +7,9 @@ export const DOCUMENT_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; manifest-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 /**
- * Meta tags cannot deliver `frame-ancestors`. Chromium ignores that directive
- * and logs an error. Dialog documents send `DOCUMENT_CSP` as a response header
- * and use this meta policy for every directive a meta tag can enforce.
+ * Chromium ignores `frame-ancestors` in a meta tag and logs that fact.
+ * Dialog documents still put the full `DOCUMENT_CSP` in the meta tag and send
+ * the same policy as a response header, which is what enforces it.
  */
 export const DOCUMENT_META_CSP = DOCUMENT_CSP.replace(" frame-ancestors 'none';", '');
 

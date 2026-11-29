@@ -12,8 +12,8 @@ import { securityMenu } from '../src/desktop/layout.js';
 import { audienceOk, readTunnelFields, teamDomainOk, tunnelTokenPaths } from '../src/desktop/tunnel-config.js';
 import { PLAINTEXT_TUNNEL_WARNING, tunnelStatusForWindow } from '../src/desktop/tunnel-status.js';
 import { attachContentsGuards, contentWebPreferences, type GuardContents, type Preventable } from '../src/desktop/window-policy.js';
-import { DOCUMENT_CSP, DOCUMENT_META_CSP } from '../src/desktop/tunnel-policy.js';
-import { dialogPageUrl, resolveDialogRequest } from '../src/desktop/dialog-protocol.js';
+import { DOCUMENT_CSP } from '../src/desktop/tunnel-policy.js';
+import { classifyDialogRequest, dialogAssetPath, dialogPageUrl } from '../src/desktop/dialog-protocol.js';
 import { APP_ROUTES, createDesktopServers, type DesktopHandle, type Log } from '../src/server.js';
 
 const root = join(import.meta.dirname, '..', '..');
@@ -36,7 +36,7 @@ test('dialog preloads expose only their own channels', () => {
   assert.deepEqual(invoked(pin), ['pin:set']);
   assert.deepEqual(invoked(reset), ['pin:reset']);
   assert.deepEqual(invoked(tunnel), ['tunnel:settings', 'tunnel:set', 'tunnel:clear', 'display:setPublicBypass']);
-  assert.deepEqual(invoked(controller), ['tunnel:status']);
+  assert.deepEqual(invoked(controller), ['tunnel:status', 'pin-dialog:open']);
   assert.deepEqual(invoked(tv), []);
   for (const name of ['pin:reset', 'tunnel:set', 'tunnel:clear', 'display:setPublicBypass', 'tunnel:settings']) {
     assert.equal(pin.includes(name), false, name);
@@ -72,8 +72,7 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
     assert.equal(html.includes('127.0.0.1'), false);
     assert.equal(/https?:/i.test(html), false);
     assert.match(html, /http-equiv="Content-Security-Policy"/);
-    assert.equal(html.includes(DOCUMENT_META_CSP), true);
-    assert.equal(html.includes('frame-ancestors'), false);
+    assert.equal(html.includes(DOCUMENT_CSP), true);
     assert.match(html, /dist\/public\/theme\.css/);
   }
   const css = readFileSync(join(root, 'electron/dialogs/dialog.css'), 'utf8');
@@ -82,14 +81,17 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
   assert.match(readFileSync(join(root, 'electron/dialogs/pin.html'), 'utf8'), /theme\.css/);
   const main = readFileSync(join(root, 'src/desktop/main.ts'), 'utf8');
   assert.match(main, /loadURL\(dialogPageUrl/);
-  assert.equal(dialogPageUrl('pin'), 'clockdialog://dialog/pin.html');
-  assert.equal(resolveDialogRequest('clockdialog://dialog/pin.html')?.relativePath, 'electron/dialogs/pin.html');
-  assert.equal(resolveDialogRequest('clockdialog://dialog/dist/public/theme.css')?.relativePath, 'dist/public/theme.css');
-  assert.equal(resolveDialogRequest('clockdialog://dialog/fonts/poppins-latin-500-normal.woff2')?.relativePath, 'dist/public/fonts/poppins-latin-500-normal.woff2');
-  assert.equal(resolveDialogRequest('clockdialog://dialog/../../etc/passwd'), null);
-  assert.equal(resolveDialogRequest('http://127.0.0.1/pin.html'), null);
-  assert.equal(resolveDialogRequest('clockdialog://dialog/public/theme.css'), null);
-  assert.match(main, /content-security-policy'\] = DOCUMENT_CSP/);
+  assert.equal(dialogPageUrl('pin'), 'clockdialog://app/pin.html');
+  const scheme = main.slice(main.indexOf('registerSchemesAsPrivileged'), main.indexOf(']);'));
+  assert.match(scheme, /standard: true/);
+  assert.match(scheme, /secure: true/);
+  for (const extra of ['bypassCSP', 'corsEnabled', 'supportFetchAPI', 'allowServiceWorkers', 'stream', 'codeCache']) {
+    assert.equal(scheme.includes(extra), false, extra);
+  }
+  assert.equal(main.split('protocol.handle').length, 2);
+  assert.match(main, /dialogSession\.protocol\.handle\(DIALOG_SCHEME/);
+  assert.match(main, /session: dialogSession/);
+  assert.match(main, /'content-security-policy': DOCUMENT_CSP/);
   assert.match(DOCUMENT_CSP, /frame-ancestors 'none'/);
   assert.doesNotMatch(main, /setFullScreen\(!/);
   assert.doesNotMatch(main, /senderFrame|sender\.getURL/);
@@ -120,11 +122,30 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
   attachContentsGuards(contents, '');
   assert.deepEqual(popup, { action: 'deny' });
   for (const event of ['will-navigate', 'will-redirect', 'will-frame-navigate']) {
-    for (const url of ['https://example.com', 'http://127.0.0.1:8080/control', 'file:///etc/passwd', '::']) {
+    for (const url of ['https://example.com', 'http://127.0.0.1:8080/control', 'file:///etc/passwd', '::', 'clockdialog://app/pin.html']) {
       const attempt = preventable();
       handlers[event]?.(attempt, url);
       assert.equal(attempt.prevented, true, `${event} ${url}`);
     }
+  }
+  const pinHandlers: Record<string, (event: Preventable, target?: unknown) => void> = {};
+  let pinPopup: { action: string } | null = null;
+  attachContentsGuards({
+    setWindowOpenHandler(handler) {
+      pinPopup = handler({});
+    },
+    on(event, handler) {
+      pinHandlers[event] = handler;
+    },
+  }, 'clockdialog://app/pin.html');
+  assert.deepEqual(pinPopup, { action: 'deny' });
+  const own = preventable();
+  pinHandlers['will-navigate']?.(own, 'clockdialog://app/pin.html');
+  assert.equal(own.prevented, false);
+  for (const url of ['clockdialog://app/reset.html', 'clockdialog://app/pin.html?next=reset.html', 'clockdialog://app/tunnel.html', 'https://example.com']) {
+    const attempt = preventable();
+    pinHandlers['will-navigate']?.(attempt, url);
+    assert.equal(attempt.prevented, true, url);
   }
   for (const file of [
     'src/desktop/dialogs.ts',
@@ -137,6 +158,43 @@ test('dialogs load from the app bundle and cancel every navigation', () => {
     'electron/dialogs/tunnel.js',
   ]) {
     assert.doesNotMatch(readFileSync(join(root, file), 'utf8'), /console\./, file);
+  }
+});
+
+test('the dialog handler serves only the static map', () => {
+  const pin = classifyDialogRequest('GET', 'clockdialog://app/pin.html');
+  assert.equal(pin.ok, true);
+  if (pin.ok) {
+    assert.equal(pin.relativePath, 'electron/dialogs/pin.html');
+    assert.equal(pin.contentType, 'text/html; charset=utf-8');
+    assert.equal(dialogAssetPath('/opt/theClockPoker', pin.relativePath), join('/opt/theClockPoker', 'electron/dialogs/pin.html'));
+  }
+  const theme = classifyDialogRequest('GET', 'clockdialog://app/dist/public/theme.css');
+  assert.equal(theme.ok && theme.relativePath, 'dist/public/theme.css');
+  const font = classifyDialogRequest('GET', 'clockdialog://app/fonts/poppins-latin-500-normal.woff2');
+  assert.equal(font.ok && font.contentType, 'font/woff2');
+  const rejected: Array<[string, string]> = [
+    ['GET', 'clockdialog://evil/pin.html'],
+    ['GET', 'clockdialog://dialog/pin.html'],
+    ['GET', 'clockdialog://app/nope.html'],
+    ['GET', 'clockdialog://app/public/theme.css'],
+    ['POST', 'clockdialog://app/pin.html'],
+    ['PUT', 'clockdialog://app/pin.html'],
+    ['HEAD', 'clockdialog://app/pin.html'],
+    ['GET', 'clockdialog://app/pin.html?file=reset.html'],
+    ['GET', 'clockdialog://app/../pin.html'],
+    ['GET', 'clockdialog://app/pin.html/../reset.html'],
+    ['GET', 'clockdialog://app/%2e%2e/pin.html'],
+    ['GET', 'clockdialog://app/%2E%2E/pin.html'],
+    ['GET', 'clockdialog://app/%2fpin.html'],
+    ['GET', 'clockdialog://app/%2Fpin.html'],
+    ['GET', 'clockdialog://app/%5cpin.html'],
+    ['GET', 'clockdialog://app/%5Cpin.html'],
+    ['GET', 'clockdialog://app/pin\\html'],
+    ['GET', 'http://127.0.0.1/pin.html'],
+  ];
+  for (const [method, url] of rejected) {
+    assert.deepEqual(classifyDialogRequest(method, url), { ok: false }, `${method} ${url}`);
   }
 });
 
