@@ -293,7 +293,7 @@ test('the release workflow has the three runners, the app verification commands,
   const release = readFileSync(join(workflowDir, 'release.yml'), 'utf8');
   const jobs = workflowJobs(release);
   assert.deepEqual(Object.keys(jobs).sort(), ['checksums', 'macos-arm64', 'macos-x64', 'windows']);
-  assert.match(jobs['macos-arm64'] ?? '', /runs-on:\s*macos-latest/);
+  assert.match(jobs['macos-arm64'] ?? '', /runs-on:\s*macos-15/);
   assert.match(jobs['macos-x64'] ?? '', /runs-on:\s*macos-15-intel/);
   assert.match(jobs['windows'] ?? '', /runs-on:\s*windows-latest/);
   for (const name of ['macos-arm64', 'macos-x64']) {
