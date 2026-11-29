@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import test from 'node:test';
 import { makeApp } from './helpers.js';
 
@@ -54,10 +54,29 @@ test('color hex literals live only in the theme file', () => {
   }
   assert.match(theme, /font-family:\s*Poppins/);
   assert.doesNotMatch(theme, /fonts\.google|fonts\.gstatic/i);
+  const tokens = new Map<string, string>();
+  for (const match of theme.matchAll(/(--[A-Za-z0-9-]+)\s*:\s*(#[0-9A-Fa-f]{6})\b/g)) {
+    tokens.set(match[1] ?? '', (match[2] ?? '').toLowerCase());
+  }
+  const siteCss = readFileSync(join(root, 'site/site.css'), 'utf8');
+  for (const [name, hex] of tokens) {
+    assert.match(siteCss, new RegExp(`${name}:\\s*${hex}`, 'i'), name);
+  }
+  const siteRoot = `${join(root, 'site')}${sep}`;
   const offenders: string[] = [];
   walk(root, (file) => {
     if (file.endsWith(`${join('public', 'theme.css')}`)) return;
     const text = readFileSync(file, 'utf8').replace(/<meta name="theme-color"[^>]*>/g, '');
+    if (file.startsWith(siteRoot)) {
+      for (const match of text.matchAll(/(--[A-Za-z0-9-]+)\s*:\s*(#[0-9A-Fa-f]{6})\b/g)) {
+        const name = match[1] ?? '';
+        const hex = (match[2] ?? '').toLowerCase();
+        if (tokens.get(name) !== hex) offenders.push(`${file} ${name}`);
+      }
+      const rest = text.replace(/(--[A-Za-z0-9-]+)\s*:\s*#[0-9A-Fa-f]{6}\b/g, '');
+      if (/#[0-9A-Fa-f]{3,8}\b/.test(rest)) offenders.push(file);
+      return;
+    }
     if (/#[0-9A-Fa-f]{3,8}\b/.test(text)) offenders.push(file);
   });
   assert.deepEqual(offenders, []);
