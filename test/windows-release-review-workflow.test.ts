@@ -71,9 +71,16 @@ test('windows release review workflow matches the contract', () => {
   assert.match(getSteps[0]?.run ?? '', /gh api --method GET/);
   assert.match(getSteps[0]?.run ?? '', /curl --fail --silent --show-error --location/);
   assert.deepEqual([...(getSteps[0]?.run ?? '').matchAll(/--method\s+(\S+)/g)].map((match) => match[1]), ['GET', 'GET']);
+  const ghGets = (fetch.match(/gh api --method GET/g) ?? []).length;
+  const curlGets = (fetch.match(/^\s*curl --fail --silent --show-error --location/gm) ?? []).length;
+  assert.equal(ghGets, 2);
+  assert.equal(curlGets, 2);
+  assert.equal(ghGets + curlGets, 4);
   assert.equal((fetch.match(/\bgh api\b/g) ?? []).length, 2);
-  assert.equal((fetch.match(/gh api --method GET/g) ?? []).length, 2);
   assert.match(fetch, /gh api --method GET "\/repos\/\$\{REPO\}\/contents\/package\.json\?ref=\$\{EXPECTED_TARGET\}"/);
+  assert.doesNotMatch(fetch, /\/repos\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/contents\/package\.json/);
+  assert.equal(fetch.includes("version=$(jq -r '.content' \"$pkg_json\" | tr -d '\\r\\n' | base64 -d | jq -r '.version')"), true);
+  assert.doesNotMatch(yaml, /inputs\.version/);
   assert.equal(fetch.includes("printf '%s' \"$version\" | grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+$'"), true);
   assert.equal(fetch.includes('tag_version=${tag#v}'), true);
   assert.match(fetch, /tag_name does not match package\.json version/);
@@ -128,8 +135,10 @@ test('windows release review workflow matches the contract', () => {
   const resolved = resolve?.run ?? '';
   assert.match(resolve?.env ?? '', /RELEASE_VERSION:\s*\$\{\{\s*needs\.fetch\.outputs\.version\s*\}\}/);
   assert.doesNotMatch(resolved, /\$\{\{/);
+  assert.match(resolved, /if \(\$displayName -eq "theClockPoker \$version" -or \$displayName -eq 'theClockPoker'\)/);
   assert.match(resolved, /\$displayName -eq "theClockPoker \$version"/);
   assert.match(resolved, /\$displayName -eq 'theClockPoker'/);
+  assert.match(resolved, /if \(-not \$displayName\.StartsWith\('theClockPoker'\)\) \{ continue \}/);
   assert.doesNotMatch(resolved, /DisplayName[^\n]*-like|DisplayName[^\n]*-match|-like[^\n]*DisplayName|-match[^\n]*DisplayName/);
   assert.doesNotMatch(resolved, /\$displayName\s+-like|\$displayName\s+-match/);
   assert.match(resolved, /\[string\]\$entry\.DisplayVersion -ne \$version/);
