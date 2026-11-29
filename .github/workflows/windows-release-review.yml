@@ -34,6 +34,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    outputs:
+      version: ${{ steps.draft.outputs.version }}
     steps:
       - name: Check input formats
         env:
@@ -82,6 +84,7 @@ jobs:
           esac
 
       - name: Read the draft and download its assets
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -109,6 +112,19 @@ jobs:
               exit 1
               ;;
           esac
+          pkg_json="$RUNNER_TEMP/wrr-package.json"
+          gh api --method GET "/repos/${REPO}/contents/package.json?ref=${EXPECTED_TARGET}" > "$pkg_json"
+          version=$(jq -r '.content' "$pkg_json" | tr -d '\r\n' | base64 -d | jq -r '.version')
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo 'package.json version is not major.minor.patch' >&2
+            exit 1
+          fi
+          tag_version=${tag#v}
+          if [ "$tag_version" != "$version" ]; then
+            echo 'tag_name does not match package.json version' >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
           exe_count=$(jq --arg name "$ASSET_NAME" '[.assets[] | select(.name == $name)] | length' "$json")
           sums_count=$(jq '[.assets[] | select(.name == "SHA256SUMS")] | length' "$json")
           if [ "$exe_count" != '1' ] || [ "$sums_count" != '1' ]; then
@@ -282,39 +298,67 @@ jobs:
       - name: Resolve the installed executable
         id: resolve
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.fetch.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $version = [string]$env:RELEASE_VERSION
+          if ([string]::IsNullOrWhiteSpace($version)) { Write-Error 'release version is empty'; exit 1 }
           function Add-ClockMatches([string]$Hive, [System.Collections.Generic.List[object]]$Into) {
             $base = "${Hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
             if (-not (Test-Path -LiteralPath $base)) { return }
             foreach ($item in @(Get-ChildItem -LiteralPath $base)) {
               $props = Get-ItemProperty -LiteralPath $item.PSPath
-              if ([string]$props.DisplayName -eq 'theClockPoker') {
+              $displayName = [string]$props.DisplayName
+              if ($displayName -ceq "theClockPoker $version" -or $displayName -ceq 'theClockPoker') {
+                $displayVersion = $null
+                if ($null -ne $props.PSObject.Properties['DisplayVersion']) {
+                  $text = [string]$props.DisplayVersion
+                  if (-not [string]::IsNullOrWhiteSpace($text)) { $displayVersion = $text }
+                }
                 [void]$Into.Add([pscustomobject]@{
+                  Hive = $Hive
                   Name = [string]$item.PSChildName
                   Key = [string]$item.PSPath
                   UninstallString = [string]$props.UninstallString
+                  DisplayVersion = $displayVersion
                 })
               }
             }
           }
-          $hkcu = [System.Collections.Generic.List[object]]::new()
-          Add-ClockMatches 'HKCU' $hkcu
-          if ($hkcu.Count -gt 0) {
-            $chosen = $hkcu
-            $hive = 'HKCU'
-          } else {
-            $hklm = [System.Collections.Generic.List[object]]::new()
-            Add-ClockMatches 'HKLM' $hklm
-            $chosen = $hklm
-            $hive = 'HKLM'
+          function Write-ClockPrefix {
+            foreach ($hiveName in @('HKCU', 'HKLM')) {
+              $base = "${hiveName}:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+              if (-not (Test-Path -LiteralPath $base)) { continue }
+              foreach ($item in @(Get-ChildItem -LiteralPath $base)) {
+                $props = Get-ItemProperty -LiteralPath $item.PSPath
+                $displayName = [string]$props.DisplayName
+                if (-not $displayName.StartsWith('theClockPoker')) { continue }
+                $shown = ''
+                if ($null -ne $props.PSObject.Properties['DisplayVersion']) { $shown = [string]$props.DisplayVersion }
+                Write-Output "key: $($item.PSChildName)"
+                Write-Output "DisplayName: $displayName"
+                Write-Output "DisplayVersion: $shown"
+              }
+            }
           }
+          $chosen = [System.Collections.Generic.List[object]]::new()
+          Add-ClockMatches 'HKCU' $chosen
+          Add-ClockMatches 'HKLM' $chosen
           if ($chosen.Count -ne 1) {
+            Write-ClockPrefix
             if ($chosen.Count -eq 0) { Write-Error 'no theClockPoker uninstall entry'; exit 1 }
-            Write-Error "expected exactly one theClockPoker uninstall entry in ${hive}, found $($chosen.Count)"
+            Write-Error "expected exactly one theClockPoker uninstall entry, found $($chosen.Count)"
             exit 1
           }
           $entry = $chosen[0]
+          $hive = [string]$entry.Hive
+          if ($null -eq $entry.DisplayVersion -or [string]::IsNullOrWhiteSpace([string]$entry.DisplayVersion)) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'DisplayVersion: absent'
+          } elseif ([string]$entry.DisplayVersion -ne $version) {
+            Write-Error 'DisplayVersion does not equal the release version'
+            exit 1
+          }
           $raw = [string]$entry.UninstallString
           if ($raw -notmatch '^(?i)"([^"]*\\Uninstall theClockPoker\.exe)"') {
             Write-Error 'UninstallString must start with a quoted path ending in \Uninstall theClockPoker.exe'
