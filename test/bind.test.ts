@@ -29,6 +29,7 @@ test('LAN flag is only --lan or LAN=1', () => {
   assert.equal(lanEnabled(['node', 'server.js'], { LAN: 'true' }), false);
   assert.equal(lanEnabled(['node', 'server.js'], { LAN: '0' }), false);
   assert.equal(bindHost(true), '0.0.0.0');
+  assert.throws(() => resolvePort({ PORT: '0' }));
   assert.throws(() => resolvePort({ PORT: '5000' }));
   assert.throws(() => resolvePort({ PORT: '7000' }));
   assert.equal(resolvePort({}), 8080);
@@ -78,7 +79,7 @@ test('CLI startup warns once per retired variable and omits the value', async ()
   const secret = 'cli-retired-secret-9f3c';
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-cli-'));
   const names = envPrefixes().map((prefix) => `${prefix.toLowerCase()}data_dir`);
-  const port = String(20000 + Math.floor(Math.random() * 20000));
+  const port = '18151';
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     THECLOCKPOKER_DATA_DIR: dir,
@@ -110,6 +111,7 @@ test('CLI startup warns once per retired variable and omits the value', async ()
         reject(new Error(`CLI exited early\n${output}`));
       });
     });
+    assert.match(ready, /Bound: http:\/\/127\.0\.0\.1:18151\b/);
     assert.equal(ready.includes(secret), false);
     for (const name of names) {
       const hits = ready.split('\n').filter((line) => line.includes(name));

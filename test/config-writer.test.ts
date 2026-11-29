@@ -130,7 +130,7 @@ test('CLI main() writes config.json beside clock.db and does not refuse', async 
   const dir = mkdtempSync(join(tmpdir(), 'theclockpoker-cli-main-'));
   const database = new Database(join(dir, 'clock.db'));
   database.close();
-  const port = String(25000 + Math.floor(Math.random() * 15000));
+  const port = '18131';
   const server = join(import.meta.dirname, '..', 'src', 'server.js');
   const script = `
 import os, pty, select, signal, sys, time
@@ -202,7 +202,7 @@ sys.stdout.buffer.write(out)
     });
     assert.equal(code, 0);
     assert.equal(output.includes('Refusing to write config.json'), false);
-    assert.match(output, /Bound:/);
+    assert.match(output, /Bound: http:\/\/127\.0\.0\.1:18131\b/);
     assert.equal(existsSync(join(dir, 'config.json')), true);
     assert.equal(existsSync(join(dir, 'theclockpoker.sqlite')), false);
     assert.equal(verifyPin('135790', readPin(join(dir, 'config.json'))!), true);

@@ -28,7 +28,7 @@ while time.time() < deadline and b'Bound:' not in buf:
     if not chunk:
         break
     buf += chunk
-if b'Bound:' not in buf:
+if f'Bound: http://127.0.0.1:{port}'.encode() not in buf:
     try:
         os.kill(pid, signal.SIGKILL)
     except OSError:
@@ -53,7 +53,7 @@ test('one SIGINT exits while the reset line reader is active', async () => {
   const root = join(import.meta.dirname, '..', '..');
   const dataDir = mkdtempSync(join(tmpdir(), 'theclockpoker-sigint-'));
   savePin(join(dataDir, 'config.json'), '135790');
-  const port = String(24000 + Math.floor(Math.random() * 10000));
+  const port = '18141';
   try {
     const child = spawn(
       'python3',
