@@ -25,9 +25,11 @@
       <span>Public TV page. On publishes the current hand, and any logo you uploaded, to anyone with the URL.</span>
     </label>
     <button type="submit" data-testid="tunnel-save">Save</button>
+    <button type="button" id="cancel" data-testid="tunnel-cancel">Cancel</button>
+    <button type="button" id="close" data-testid="tunnel-close" hidden>Close</button>
   </form>
   <button id="clear" class="secondary" type="button">Clear token</button>
-  <p class="note" id="status"></p>
+  <p class="note" id="note" data-testid="tunnel-note"></p>
   <p class="warn" id="warn"></p>
   <script src="tunnel.js"></script>
 </body>

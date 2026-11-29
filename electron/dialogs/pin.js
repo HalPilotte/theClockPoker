@@ -4,6 +4,7 @@ const form = document.querySelector('#pin-form');
 const entry = document.querySelector('#entry');
 const confirmPin = document.querySelector('#confirm');
 const note = document.querySelector('#note');
+const closeButton = document.querySelector('#close');
 
 const messages = {
   invalid_pin: 'Use 4 to 12 digits that are not all the same or a straight run.',
@@ -11,6 +12,24 @@ const messages = {
   io: 'Could not save the PIN.',
   forbidden: 'This window cannot change the PIN.',
 };
+
+function dismiss() {
+  window.close();
+}
+
+document.querySelector('#cancel').addEventListener('click', dismiss);
+closeButton.addEventListener('click', dismiss);
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  dismiss();
+});
+
+function showClose(text) {
+  note.textContent = text;
+  closeButton.hidden = false;
+  closeButton.focus();
+}
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -22,7 +41,7 @@ form.addEventListener('submit', async (event) => {
   try {
     const result = await window.theclockpoker['pin:set'](first, second);
     if (result && result.ok) {
-      note.textContent = 'PIN saved. Sign in again on the Controller.';
+      showClose('PIN saved. Sign in again on the Controller.');
       return;
     }
     note.textContent = messages[result && result.error] || 'Could not save the PIN.';
