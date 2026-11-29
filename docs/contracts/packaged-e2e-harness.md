@@ -470,7 +470,7 @@ jobs:
         runner: [macos-15, windows-latest]
 ```
 
-The reusable workflow's own triggers are `workflow_call` and `workflow_dispatch`. It does not declare `pull_request` or `push`. Those events stay on `ci.yml`, which already has them. The matrix job `name` stays `e2e-packaged (${{ matrix.runner }})`. Do not add a second matrix dimension. Do not rename that job. Do not replace `macos-15` with `macos-latest`. Do not replace the matrix value `windows-latest` with a dated runner label. Runner labels are pinned to a version and never `-latest` for macOS, and a label change requires a contract amendment before the ruleset is changed.
+The reusable workflow's own triggers are `workflow_call` and `workflow_dispatch`. It does not declare `pull_request` or `push`. Those events stay on `ci.yml`, which already has them. The matrix job `name` stays `e2e-packaged (${{ matrix.runner }})`. Do not add a second matrix dimension. Do not rename that job. Do not replace `macos-15` with `macos-latest`. Do not replace the matrix value `windows-latest` with a dated runner label. macOS runner labels are pinned to a version and never `-latest` in every workflow in this repository, including `e2e-packaged.yml`, `ci.yml` and `release.yml`, and a label change in this matrix requires a contract amendment before the ruleset is changed.
 
 `ci.yml` calls the reusable workflow from a job whose id is exactly `e2e`:
 
