@@ -480,6 +480,58 @@ test('a mismatched or out-of-range PIN writes nothing', async () => {
   }
 });
 
+test('closing reset without pin:reset leaves the write lock held', async () => {
+  const fx = openFx();
+  try {
+    fx.service.open('pin', PIN_ID);
+    assert.equal(fx.service.setPin(PIN_ID, '1357', '1357').ok, true);
+    const now = Date.now();
+    for (let i = 0; i < 100; i += 1) {
+      fx.handle.lockouts.local.fail('127.0.0.1', now);
+      fx.handle.lockouts.tunnel.fail('10.0.0.8', now);
+    }
+    fx.service.open('reset', RESET_ID);
+    fx.service.close('reset');
+    assert.equal(fx.handle.lockouts.local.isHard(), true);
+    assert.equal(fx.handle.lockouts.tunnel.isHard(), true);
+    assert.equal(verifyPin('1357', readPin(fx.config)!), true);
+    const resetJs = readFileSync(join(root, 'electron/dialogs/reset.js'), 'utf8');
+    assert.equal(resetJs.split('pin:reset').length - 1, 1);
+    assert.match(resetJs, /querySelector\('#cancel'\)/);
+    assert.match(resetJs, /window\.close\(\)/);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('dialog windows are titled, non-modal, and content-sized', () => {
+  const main = readFileSync(join(root, 'src/desktop/main.ts'), 'utf8');
+  const open = main.slice(main.indexOf('const openDialog'), main.indexOf("ipcMain.handle('pin-dialog:open'"));
+  assert.match(open, /parent,/);
+  assert.match(open, /modal:\s*false/);
+  assert.doesNotMatch(open, /modal:\s*parent/);
+  assert.match(open, /useContentSize:\s*true/);
+  assert.match(open, /resizable:\s*false/);
+  assert.match(open, /closable:\s*true/);
+  assert.match(open, /existing\.focus\(\)/);
+  assert.match(main, /controllerClosing = true/);
+  assert.doesNotMatch(main, /width:\s*440/);
+  assert.doesNotMatch(main, /height:\s*360/);
+  for (const name of ['pin', 'reset', 'tunnel'] as const) {
+    const html = readFileSync(join(root, 'electron/dialogs', `${name}.html`), 'utf8');
+    const js = readFileSync(join(root, 'electron/dialogs', `${name}.js`), 'utf8');
+    assert.match(html, new RegExp(`data-testid="${name}-cancel"`));
+    assert.match(html, new RegExp(`data-testid="${name}-close"`));
+    assert.match(html, new RegExp(`data-testid="${name}-note"`));
+    assert.match(html, />Cancel</);
+    assert.match(html, />Close</);
+    assert.match(js, /window\.close\(\)/);
+    assert.match(js, /Escape/);
+    assert.match(js, /closeButton\.focus\(\)|closeButton\.hidden = false/);
+    assert.doesNotMatch(js, /ipcRenderer|dialog:close/);
+  }
+});
+
 test('pin:reset clears the hard stop on both classes and leaves the hash and the five-minute lock', async () => {
   const fx = openFx();
   try {

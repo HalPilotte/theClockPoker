@@ -10,7 +10,7 @@ html, body {
   line-height: 1.45;
 }
 
-body { padding: 28px 28px 32px; }
+body { padding: 16px 20px 20px; }
 
 h1 {
   margin: 0 0 8px;
@@ -22,11 +22,11 @@ h1 {
 
 p { margin: 0; }
 
-.hint { color: var(--steel); margin-bottom: 8px; }
+.hint { color: var(--steel); margin-bottom: 4px; }
 
 label {
   display: block;
-  margin-top: 16px;
+  margin-top: 10px;
   color: var(--steel);
   font-size: 13px;
   letter-spacing: 0.04em;
@@ -37,8 +37,8 @@ input[type="password"],
 input[type="text"] {
   display: block;
   width: 100%;
-  margin-top: 6px;
-  padding: 12px 14px;
+  margin-top: 4px;
+  padding: 8px 12px;
   border: 1px solid var(--divider);
   border-radius: 8px;
   background: var(--panel);
@@ -57,7 +57,7 @@ input:focus {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin-top: 18px;
+  margin-top: 12px;
   color: var(--white);
   font-size: 16px;
   letter-spacing: 0;
@@ -69,8 +69,8 @@ input:focus {
 button {
   display: block;
   width: 100%;
-  margin-top: 18px;
-  padding: 12px 16px;
+  margin-top: 10px;
+  padding: 8px 14px;
   border: 0;
   border-radius: 8px;
   background: var(--gold);
@@ -80,7 +80,8 @@ button {
   cursor: pointer;
 }
 
-button.secondary {
+button.secondary,
+button#cancel {
   background: transparent;
   color: var(--white);
   border: 1px solid var(--divider);
@@ -89,13 +90,28 @@ button.secondary {
 button:focus { outline: 2px solid var(--gold-light); outline-offset: 2px; }
 
 .note, .warn {
-  margin-top: 16px;
+  margin-top: 10px;
   min-height: 1.3em;
   color: var(--gold-light);
 }
+
+.warn:empty { display: none; }
 
 .warn:not(:empty) {
   padding: 12px 14px;
   border: 1px solid var(--gold);
   border-radius: 8px;
 }
+
+/* The Windows runner clamps a tall window to about 680px of content. */
+body.tunnel { padding: 12px 16px 12px; }
+body.tunnel h1 { margin-bottom: 4px; }
+body.tunnel .hint { margin-bottom: 2px; }
+body.tunnel label { margin-top: 6px; }
+body.tunnel input[type="password"],
+body.tunnel input[type="text"] { margin-top: 2px; padding: 6px 10px; }
+body.tunnel .check { margin-top: 8px; }
+body.tunnel button { margin-top: 6px; padding: 6px 12px; }
+body.tunnel .note,
+body.tunnel .warn { margin-top: 6px; }
+body.tunnel .warn:not(:empty) { padding: 8px 10px; }

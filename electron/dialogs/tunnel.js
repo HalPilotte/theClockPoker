@@ -6,8 +6,9 @@ const team = document.querySelector('#team');
 const audience = document.querySelector('#audience');
 const pub = document.querySelector('#public');
 const clearButton = document.querySelector('#clear');
-const status = document.querySelector('#status');
+const note = document.querySelector('#note');
 const warn = document.querySelector('#warn');
+const closeButton = document.querySelector('#close');
 
 const errors = {
   invalid_domain: 'Team domain must be one DNS label, like the name in your Access URL.',
@@ -23,15 +24,34 @@ function paint(settings) {
   team.value = settings.teamDomain || '';
   audience.value = settings.audienceTag || '';
   pub.checked = settings.displayPublic === true;
-  status.textContent = settings.tokenConfigured ? 'Token is set.' : 'Token is not set.';
-  warn.textContent = settings.warning || '';
+  const warning = settings.warning || '';
+  warn.textContent = '';
+  note.textContent = warning || (settings.tokenConfigured ? 'Token is set.' : 'Token is not set.');
+  note.classList.toggle('warn', warning.length > 0);
 }
+
+function dismiss() {
+  window.close();
+}
+
+function showClose() {
+  closeButton.hidden = false;
+  closeButton.focus();
+}
+
+document.querySelector('#cancel').addEventListener('click', dismiss);
+closeButton.addEventListener('click', dismiss);
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  dismiss();
+});
 
 async function load() {
   try {
     paint(await window.theclockpoker.getSettings());
   } catch {
-    status.textContent = 'Could not read tunnel settings.';
+    note.textContent = 'Could not read tunnel settings.';
   }
 }
 
@@ -39,7 +59,7 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const pasted = token.value;
   token.value = '';
-  status.textContent = '';
+  note.textContent = '';
   const payload = {
     teamDomain: team.value.trim(),
     audience: audience.value.trim(),
@@ -49,13 +69,14 @@ form.addEventListener('submit', async (event) => {
   try {
     const result = await window.theclockpoker['tunnel:set'](payload);
     if (!result || !result.ok) {
-      status.textContent = errors[result && result.error] || 'Could not save tunnel settings.';
+      note.textContent = errors[result && result.error] || 'Could not save tunnel settings.';
       return;
     }
     await load();
-    if (!status.textContent) status.textContent = 'Saved.';
+    if (!note.textContent) note.textContent = 'Saved.';
+    showClose();
   } catch {
-    status.textContent = 'Could not save tunnel settings.';
+    note.textContent = 'Could not save tunnel settings.';
   }
 });
 
@@ -65,11 +86,11 @@ pub.addEventListener('change', async () => {
     const result = await window.theclockpoker['display:setPublicBypass'](next);
     if (!result || !result.ok) {
       pub.checked = !next;
-      status.textContent = errors[result && result.error] || 'Could not update the public TV page.';
+      note.textContent = errors[result && result.error] || 'Could not update the public TV page.';
     }
   } catch {
     pub.checked = !next;
-    status.textContent = 'Could not update the public TV page.';
+    note.textContent = 'Could not update the public TV page.';
   }
 });
 
@@ -78,13 +99,13 @@ clearButton.addEventListener('click', async () => {
   try {
     const result = await window.theclockpoker['tunnel:clear']();
     if (!result || !result.ok) {
-      status.textContent = 'This window cannot clear the token.';
+      note.textContent = 'This window cannot clear the token.';
       return;
     }
     await load();
-    status.textContent = 'Token cleared.';
+    note.textContent = 'Token cleared.';
   } catch {
-    status.textContent = 'Could not clear the token.';
+    note.textContent = 'Could not clear the token.';
   }
 });
 

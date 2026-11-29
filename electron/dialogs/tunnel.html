@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="dialog.css">
 </head>
-<body>
+<body class="tunnel">
   <h1 data-testid="tunnel-heading">Tunnel Setup</h1>
   <p class="hint">Paste the connector token, the team domain, and the audience tag. The token is not shown again after you save. Leave Public TV page off unless that choice was made in writing.</p>
   <form id="tunnel-form">
@@ -25,9 +25,11 @@
       <span>Public TV page. On publishes the current hand, and any logo you uploaded, to anyone with the URL.</span>
     </label>
     <button type="submit" data-testid="tunnel-save">Save</button>
+    <button type="button" id="cancel" data-testid="tunnel-cancel">Cancel</button>
+    <button type="button" id="close" data-testid="tunnel-close" hidden>Close</button>
   </form>
   <button id="clear" class="secondary" type="button">Clear token</button>
-  <p class="note" id="status"></p>
+  <p class="note" id="note" data-testid="tunnel-note"></p>
   <p class="warn" id="warn"></p>
   <script src="tunnel.js"></script>
 </body>

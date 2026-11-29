@@ -61,9 +61,9 @@ function toDisplay(display: Display): DisplayInfo {
 }
 
 const DIALOG_UI: Record<DialogKind, { preload: string; title: string; width: number; height: number }> = {
-  pin: { preload: 'preload-pin.cjs', title: 'Set / Change Staff PIN', width: 440, height: 360 },
-  reset: { preload: 'preload-reset.cjs', title: 'Reset Write Lock', width: 480, height: 380 },
-  tunnel: { preload: 'preload-tunnel.cjs', title: 'Tunnel Setup', width: 500, height: 620 },
+  pin: { preload: 'preload-pin.cjs', title: 'Set / Change Staff PIN', width: 520, height: 700 },
+  reset: { preload: 'preload-reset.cjs', title: 'Reset Write Lock', width: 560, height: 560 },
+  tunnel: { preload: 'preload-tunnel.cjs', title: 'Tunnel Setup', width: 600, height: 860 },
 };
 
 void app.whenReady().then(async () => {
@@ -141,6 +141,7 @@ void app.whenReady().then(async () => {
   });
 
   let controller: BrowserWindow | null = null;
+  let controllerClosing = false;
   bootDesktopIpc(() => {
   ipcMain.handle('tunnel:status', (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
@@ -210,11 +211,13 @@ void app.whenReady().then(async () => {
     const parent = controller && !controller.isDestroyed() ? controller : undefined;
     const win = new BrowserWindow({
       parent,
-      modal: parent !== undefined,
+      modal: false,
       width: spec.width,
       height: spec.height,
+      useContentSize: true,
       show: false,
       autoHideMenuBar: true,
+      closable: true,
       minimizable: false,
       maximizable: false,
       fullscreenable: false,
@@ -230,6 +233,10 @@ void app.whenReady().then(async () => {
     win.on('closed', () => {
       dialogs.close(kind);
       if (openDialogs.get(kind) === win) openDialogs.delete(kind);
+      if (controllerClosing || !controller || controller.isDestroyed()) return;
+      controller.show();
+      controller.focus();
+      controller.webContents.focus();
     });
     attachSessionGuards(win.webContents.session as unknown as GuardSession);
     attachContentsGuards(win.webContents as unknown as GuardContents, dialogPageUrl(kind));
@@ -262,6 +269,12 @@ void app.whenReady().then(async () => {
   const initial = model.layout();
   controller = createWindow(initial.controller, `${origin}/control`, preloadPath('preload-control.cjs'));
   console.log('controller window open');
+  controller.on('close', () => {
+    controllerClosing = true;
+    for (const dialog of openDialogs.values()) {
+      if (!dialog.isDestroyed()) dialog.close();
+    }
+  });
   controller.on('closed', () => {
     controller = null;
     if (!closing) app.quit();
