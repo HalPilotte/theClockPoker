@@ -29,13 +29,13 @@ test('release dispatch selects win, mac, or all and keeps signing off Windows', 
   const jobs = workflowJobs(release);
   for (const name of ['macos-arm64', 'macos-x64']) {
     const job = jobs[name] ?? '';
-    assert.match(job, /if:\s*inputs\.targets == 'mac' \|\| inputs\.targets == 'all'/);
+    assert.match(job, /inputs\.publish != true && \(inputs\.targets == 'mac' \|\| inputs\.targets == 'all'\)/);
     assert.match(job, /environment:\s*release/);
     assert.match(job, /release-preflight\.mjs/);
     assert.match(job, /THECLOCKPOKER_RELEASE: '1'/);
   }
   const windows = jobs.windows ?? '';
-  assert.match(windows, /if:\s*inputs\.targets == 'win' \|\| inputs\.targets == 'all'/);
+  assert.match(windows, /inputs\.publish != true && \(inputs\.targets == 'win' \|\| inputs\.targets == 'all'\)/);
   assert.doesNotMatch(windows, /environment:/);
   assert.doesNotMatch(windows, /release-preflight\.mjs/);
   assert.doesNotMatch(windows, /CSC_LINK|CSC_KEY_PASSWORD|APPLE_API|RELEASES_REPO_TOKEN|github\.token/);

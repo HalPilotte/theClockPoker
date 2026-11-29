@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   macos-arm64:
-    if: inputs.targets == 'mac' || inputs.targets == 'all'
+    if: inputs.publish != true && (inputs.targets == 'mac' || inputs.targets == 'all')
     runs-on: macos-15
     environment: release
     timeout-minutes: 90
@@ -118,7 +118,7 @@ jobs:
           fi
 
   macos-x64:
-    if: inputs.targets == 'mac' || inputs.targets == 'all'
+    if: inputs.publish != true && (inputs.targets == 'mac' || inputs.targets == 'all')
     runs-on: macos-15-intel
     environment: release
     timeout-minutes: 90
@@ -211,7 +211,7 @@ jobs:
           fi
 
   windows:
-    if: inputs.targets == 'win' || inputs.targets == 'all'
+    if: inputs.publish != true && (inputs.targets == 'win' || inputs.targets == 'all')
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -251,13 +251,14 @@ jobs:
           if-no-files-found: error
 
   e2e:
+    if: inputs.publish != true
     uses: ./.github/workflows/e2e-packaged.yml
     with:
       full: true
 
   checksums:
     needs: [macos-arm64, macos-x64, windows, e2e]
-    if: always() && needs.e2e.result == 'success' && (needs.macos-arm64.result == 'success' || needs.macos-arm64.result == 'skipped') && (needs.macos-x64.result == 'success' || needs.macos-x64.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && (needs.macos-arm64.result == 'success' || needs.macos-x64.result == 'success' || needs.windows.result == 'success')
+    if: always() && !cancelled() && inputs.publish != true && needs.e2e.result == 'success' && (needs.macos-arm64.result == 'success' || needs.macos-arm64.result == 'skipped') && (needs.macos-x64.result == 'success' || needs.macos-x64.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && (needs.macos-arm64.result == 'success' || needs.macos-x64.result == 'success' || needs.windows.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -280,7 +281,7 @@ jobs:
 
   publish:
     needs: [macos-arm64, macos-x64, windows, e2e, checksums]
-    if: always() && needs.checksums.result == 'success' && needs.e2e.result == 'success'
+    if: always() && !cancelled() && (inputs.publish == true || (needs.checksums.result == 'success' && needs.e2e.result == 'success'))
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -289,6 +290,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.publish != true
         with:
           path: artifacts
       - name: Create the draft release
@@ -300,12 +302,20 @@ jobs:
           RELEASE_TARGET: ${{ github.sha }}
         run: |
           set -euo pipefail
-          checksums="$(find artifacts -name SHA256SUMS -type f -print -quit)"
-          test -n "$checksums"
-          node scripts/publish-draft.mjs \
-            --version "$RELEASE_VERSION" \
-            --artifacts artifacts \
-            --checksums "$checksums" \
-            --repo "$RELEASE_REPO" \
-            --target "$RELEASE_TARGET" \
-            --publish "$RELEASE_PUBLISH"
+          if [ "$RELEASE_PUBLISH" = "true" ]; then
+            node scripts/publish-draft.mjs \
+              --version "$RELEASE_VERSION" \
+              --repo "$RELEASE_REPO" \
+              --target "$RELEASE_TARGET" \
+              --publish true
+          else
+            checksums="$(find artifacts -name SHA256SUMS -type f -print -quit)"
+            test -n "$checksums"
+            node scripts/publish-draft.mjs \
+              --version "$RELEASE_VERSION" \
+              --artifacts artifacts \
+              --checksums "$checksums" \
+              --repo "$RELEASE_REPO" \
+              --target "$RELEASE_TARGET" \
+              --publish false
+          fi

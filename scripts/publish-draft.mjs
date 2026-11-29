@@ -20,8 +20,6 @@ const requiredToPublish = [
 
 const args = parseArgs(process.argv.slice(2));
 const version = required(args, 'version');
-const artifacts = required(args, 'artifacts');
-const checksums = required(args, 'checksums');
 const repo = required(args, 'repo');
 const target = required(args, 'target');
 const publish = required(args, 'publish');
@@ -34,7 +32,9 @@ if (publish !== 'true' && publish !== 'false') fail('publish must be true or fal
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 if (pkg.version !== version) fail(`version does not match package.json (${pkg.version})`);
 
-const binaries = walk(artifacts).filter((file) => file.endsWith('.dmg') || file.endsWith('.exe'));
+const artifacts = publish === 'false' ? required(args, 'artifacts') : '';
+const checksums = publish === 'false' ? required(args, 'checksums') : '';
+const binaries = publish === 'false' ? walk(artifacts).filter((file) => file.endsWith('.dmg') || file.endsWith('.exe')) : [];
 const stagedNames = new Map();
 for (const file of binaries) {
   const name = basename(file);
@@ -42,13 +42,15 @@ for (const file of binaries) {
   if (!kind || stagedNames.has(kind)) fail(`unexpected artifact name ${name}`);
   stagedNames.set(kind, { file, name, fixed: fixedNames[kind] });
 }
-if (stagedNames.size === 0) fail('no release artifacts to upload');
+if (publish === 'false' && stagedNames.size === 0) fail('no release artifacts to upload');
 
-const sums = parseSums(readFileSync(checksums, 'utf8'));
-for (const item of stagedNames.values()) {
-  const digest = createHash('sha256').update(readFileSync(item.file)).digest('hex');
-  if (sums.get(item.name) !== digest || sums.get(item.fixed) !== digest) {
-    fail(`checksum does not match ${item.name}`);
+const sums = publish === 'false' ? parseSums(readFileSync(checksums, 'utf8')) : new Map();
+if (publish === 'false') {
+  for (const item of stagedNames.values()) {
+    const digest = createHash('sha256').update(readFileSync(item.file)).digest('hex');
+    if (sums.get(item.name) !== digest || sums.get(item.fixed) !== digest) {
+      fail(`checksum does not match ${item.name}`);
+    }
   }
 }
 
@@ -66,15 +68,13 @@ if (view.status !== 0) {
   existing = new Set((parsed.assets ?? []).map((asset) => asset.name));
 }
 
-const present = new Set(existing ?? []);
-for (const item of stagedNames.values()) {
-  present.add(item.name);
-  present.add(item.fixed);
-}
-present.add('SHA256SUMS');
 if (publish === 'true') {
-  const missing = requiredToPublish.filter((name) => !present.has(name));
+  if (existing === null) fail(`refusing to publish; no draft for v${version}`);
+  const missing = requiredToPublish.filter((name) => !existing.has(name));
   if (missing.length > 0) fail(`refusing to publish; missing fixed names: ${missing.join(', ')}`);
+  const edited = gh(['release', 'edit', tag, '--repo', repo, '--draft=false']);
+  if (edited.status !== 0) fail((edited.stderr || edited.stdout || 'gh release edit failed').trim());
+  process.exit(0);
 }
 
 const stage = mkdtempSync(join(tmpdir(), 'theclockpoker-release-'));
@@ -108,10 +108,6 @@ try {
     if (uploaded.status !== 0) fail((uploaded.stderr || uploaded.stdout || 'gh release upload failed').trim());
   }
 
-  if (publish === 'true') {
-    const edited = gh(['release', 'edit', tag, '--repo', repo, '--draft=false']);
-    if (edited.status !== 0) fail((edited.stderr || edited.stdout || 'gh release edit failed').trim());
-  }
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }
